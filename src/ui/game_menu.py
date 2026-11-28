@@ -109,7 +109,7 @@ class GameMenuDialog(QDialog):
         mode_row = QHBoxLayout()
         self._rb_pvp = QRadioButton("👥  Người vs Người")
         self._rb_pve = QRadioButton("🤖  Người vs Máy")
-        self._rb_endgame = QRadioButton("🧩  Thế cờ tàn (Mate 1)")
+        self._rb_endgame = QRadioButton("🧩  Thế cờ tàn (Mate 1–4)")
         self._rb_pvp.setChecked(True)
         self._mode_group = QButtonGroup(self)
         self._mode_group.addButton(self._rb_pvp)
@@ -162,7 +162,7 @@ class GameMenuDialog(QDialog):
         eg_layout.setContentsMargins(0, 0, 0, 0)
         eg_layout.setSpacing(8)
 
-        eg_label = QLabel("Cấp độ Thế cờ tàn (Chiếu hết trong 1 nước):")
+        eg_label = QLabel("Cấp độ Thế cờ tàn:")
         eg_label.setFont(QFont("Arial", 11, QFont.Bold))
         eg_layout.addWidget(eg_label)
 

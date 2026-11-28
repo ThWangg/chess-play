@@ -22,8 +22,9 @@ class GameState:
         self.is_game_over: bool = False
 
         # Trạng thái cho chế độ Thế cờ tàn (Endgame)
-        self.endgame_level: int = EndgameLevel.BASIC
+        self.endgame_level: int = EndgameLevel.MATE_1
         self.puzzle_index: int = 0
+        self.moves_remaining: int = 1
         self.solved_puzzles: set[str] = set()
         self.puzzle_attempts: int = 0
 
@@ -62,13 +63,14 @@ class GameState:
         mode: str,
         ai_level: int = AiLevel.MEDIUM,
         human_color: chess.Color = chess.WHITE,
-        endgame_level: int = EndgameLevel.BASIC,
+        endgame_level: int = EndgameLevel.MATE_1,
     ) -> None:
         self.mode = mode
         self.ai_level = ai_level
         self.human_color = human_color
         self.endgame_level = endgame_level
         self.puzzle_index = 0
+        self.moves_remaining = endgame_level
         self.puzzle_attempts = 0
         self.move_history.clear()
         self.is_game_over = False

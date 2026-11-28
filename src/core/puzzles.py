@@ -60,7 +60,6 @@ def _can_force_mate(
 
     if is_attacker:
         for move in _order_forcing_moves(board):
-            # Ở ply cuối cùng, chỉ xét các nước chiếu
             if plies_left == 1 and not board.gives_check(move):
                 continue
             board.push(move)
@@ -72,7 +71,6 @@ def _can_force_mate(
         memo[key] = False
         return False
     else:
-        # Defender: chỉ cần tồn tại 1 nước thoát được (không bị mate) -> False
         moves = list(board.legal_moves)
         if not moves:
             memo[key] = False
@@ -118,7 +116,7 @@ def is_winning_mate_move(board_after_move: chess.Board, remaining_moves: int) ->
     if remaining_moves <= 0 or board_after_move.is_game_over():
         return False
     memo: dict[tuple, bool] = {}
-    plies = remaining_moves * 2  # defender đi 1 ply + remaining_moves*2 - 1
+    plies = remaining_moves * 2
     return _can_force_mate(board_after_move, plies, False, memo)
 
 
@@ -132,14 +130,12 @@ def find_defender_response(board: chess.Board, remaining_moves: int) -> chess.Mo
     if len(legal) == 1:
         return legal[0]
 
-    # Tìm nước khiến attacker cần nhiều nước nhất (hoặc thoát được)
     best_move = legal[0]
     best_resistance = -1
     memo: dict[tuple, bool] = {}
 
     for move in legal:
         board.push(move)
-        # Thử xem attacker có mate được trong 1, 2, ..., remaining_moves nước không
         resistance = remaining_moves + 1
         for m in range(1, remaining_moves + 1):
             if _can_force_mate(board, m * 2 - 1, True, memo):
@@ -198,15 +194,15 @@ PUZZLES: list[EndgamePuzzle] = [
     EndgamePuzzle(
         id="M2_01",
         level=EndgameLevel.MATE_2,
-        title="Đẩy Vua vào góc (Hậu + Vua)",
-        fen="6k1/8/6K1/8/8/8/3Q4/8 w - - 0 1",
-        hint="Đưa Hậu cắt hàng 7 hoặc chiếu ở d8/a2 để ép Vua vào góc rồi chiếu hết.",
+        title="Khép góc bằng Vua + Hậu (2 nước)",
+        fen="7k/8/5K2/8/8/8/1Q6/8 w - - 0 1",
+        hint="Tiến Vua lên f7 để khóa đường thoát, nước sau Hậu chiếu hết.",
     ),
     EndgamePuzzle(
         id="M2_02",
         level=EndgameLevel.MATE_2,
-        title="Thí Hậu mở đường hàng cuối",
-        fen="5rk1/5ppp/8/8/8/4Q3/8/4R1K1 w - - 0 1",
+        title="Thí Hậu mở đường hàng cuối (2 nước)",
+        fen="2r3k1/5ppp/8/8/8/4Q3/8/4R1K1 w - - 0 1",
         hint="Thí Hậu vào e8 buộc Xe Đen ăn, sau đó Xe e1 xuống chiếu hết!",
     ),
     EndgamePuzzle(
@@ -214,81 +210,60 @@ PUZZLES: list[EndgamePuzzle] = [
         level=EndgameLevel.MATE_2,
         title="Hai Xe cắt thang (Ladder Mate)",
         fen="4k3/8/8/8/8/R7/1R6/4K3 w - - 0 1",
-        hint="Đưa 1 Xe lên hàng 7 cắt đường Vua, nước sau Xe kia lên hàng 8.",
+        hint="Đưa Xe a3 lên hàng 7 cắt đường Vua, nước sau Xe b2 lên hàng 8.",
     ),
     EndgamePuzzle(
         id="M2_04",
         level=EndgameLevel.MATE_2,
-        title="Anastasia's Mate (2 nước)",
-        fen="5r1k/4N1pp/8/8/8/8/8/4R1K1 w - - 0 1",
-        hint="Mã e7 đã khóa cột g, Xe ăn tốt h7? Không, đưa Xe sang cột h hoặc thí Hậu/Xe!",
+        title="Đánh lạc hướng hàng cuối (2 nước)",
+        fen="3rr1k1/5ppp/8/8/8/4Q3/8/4R1K1 w - - 0 1",
+        hint="Hậu ăn Xe e8 để kéo Xe d8 sang, sau đó Xe e1 xuống chiếu hết!",
     ),
     EndgamePuzzle(
         id="M2_05",
         level=EndgameLevel.MATE_2,
-        title="Đen đi: Thí Hậu chiếu bí thắt cổ",
-        fen="r5k1/5ppp/8/8/8/8/5PPP/3q1RK1 b - - 0 1",
-        hint="Tìm đòn phối hợp ở hàng 1!",
+        title="Đen đi: Thí Hậu hàng 1 (2 nước)",
+        fen="r5k1/5ppp/8/8/8/8/4PPPP/3q1RK1 b - - 0 1",
+        hint="Thí Hậu ăn Xe f1 buộc Vua ăn lại, sau đó Xe a8 xuống hàng 1!",
     ),
 
     # ── CẤP 3: CHIẾU HẾT TRONG 3 NƯỚC (Mate in 3) ─────────────────────────────
     EndgamePuzzle(
         id="M3_01",
         level=EndgameLevel.MATE_3,
-        title="Ép Vua vào cạnh bằng Xe + Vua",
-        fen="4k3/8/4K3/8/8/8/R7/8 w - - 0 1",
-        hint="Dùng nước chờ của Xe hoặc đẩy Vua Đen sát mép bàn cờ để chiếu hết trong 3 nước.",
+        title="Hai Xe + Vua dồn hàng 8 (3 nước)",
+        fen="8/8/3k4/8/3K4/8/R7/1R6 w - - 0 1",
+        hint="Đẩy Vua Đen lùi dần về hàng 8 bằng 2 Xe phối hợp.",
     ),
     EndgamePuzzle(
         id="M3_02",
         level=EndgameLevel.MATE_3,
-        title="Hai Xe săn Vua từ trung tâm",
-        fen="8/8/4k3/8/8/8/R7/1R2K3 w - - 0 1",
-        hint="Dùng 2 Xe thay phiên nhau chiếu, đẩy Vua Đen lên hàng 8.",
+        title="Hai Xe săn Vua từ hàng 5 (3 nước)",
+        fen="8/8/8/3k4/8/3K4/R7/1R6 w - - 0 1",
+        hint="Chặt hàng 6 bằng Xe a2, rồi dùng 2 Xe cắt thang lên hàng 8.",
     ),
     EndgamePuzzle(
         id="M3_03",
         level=EndgameLevel.MATE_3,
-        title="Hậu + Tốt dứt điểm",
-        fen="7k/8/5K2/6P1/8/8/8/3Q4 w - - 0 1",
-        hint="Đẩy Tốt hoặc đưa Hậu khép góc h8.",
-    ),
-    EndgamePuzzle(
-        id="M3_04",
-        level=EndgameLevel.MATE_3,
-        title="Xe + Tượng vây hãm góc",
-        fen="6k1/8/5K2/8/8/2B5/8/4R3 w - - 0 1",
-        hint="Phối hợp Xe và Tượng khống chế các ô thoát trước khi chiếu hết.",
+        title="Hai Xe cắt thang cột e (3 nước)",
+        fen="8/8/4k3/8/4K3/8/R7/1R6 w - - 0 1",
+        hint="Đưa Xe a2 lên hàng 7 hoặc hàng 6 để ép Vua Đen lùi về cạnh bàn cờ.",
     ),
 
     # ── CẤP 4: CHIẾU HẾT TRONG 4 NƯỚC (Mate in 4) ─────────────────────────────
     EndgamePuzzle(
         id="M4_01",
         level=EndgameLevel.MATE_4,
-        title="Vua + Xe dồn góc kinh điển (4 nước)",
-        fen="3k4/8/3K4/8/8/8/8/R7 w - - 0 1",
-        hint="Chặn hàng/cột và dùng nước chờ (tempo) để ép Vua Đen vào góc.",
+        title="Philidor's Legacy — Thí Hậu thắt cổ (4 nước)",
+        fen="5r1k/6pp/8/4N3/8/1Q6/8/6K1 w - - 0 1",
+        hint="Nhảy Mã f7+ -> Nhảy Mã h6+ (chiếu kép) -> Thí Hậu g8+ -> Mã f7#!",
     ),
     EndgamePuzzle(
         id="M4_02",
         level=EndgameLevel.MATE_4,
-        title="Hậu + Mã truy sát (4 nước)",
-        fen="6k1/5p2/6p1/8/8/5N2/8/3Q2K1 w - - 0 1",
-        hint="Đưa Hậu và Mã áp sát cánh Vua để tung đòn chiếu liên hoàn.",
-    ),
-    EndgamePuzzle(
-        id="M4_03",
-        level=EndgameLevel.MATE_4,
-        title="Cặp Xe + Vua khóa chặt (4 nước)",
-        fen="8/8/8/4k3/8/8/R7/1R2K3 w - - 0 1",
-        hint="Chiếu từng hàng ngang để đẩy Vua từ giữa bàn cờ lên hàng 8.",
-    ),
-    EndgamePuzzle(
-        id="M4_04",
-        level=EndgameLevel.MATE_4,
-        title="Hậu đơn thương độc mã dồn góc (4 nước)",
-        fen="8/8/4k3/8/4K3/8/8/3Q4 w - - 0 1",
-        hint="Dùng nước nhảy Mã của Hậu để khép dần không gian của Vua Đen.",
+        title="Hậu + Mã truy sát góc h8 (4 nước)",
+        fen="7k/5p2/6p1/8/8/5N2/5Q2/6K1 w - - 0 1",
+        hint="Nhảy Mã e5 tấn công f7, phối hợp Hậu khép chặt các ô quanh Vua Đen.",
     ),
 ]
 

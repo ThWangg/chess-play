@@ -203,6 +203,7 @@ class InfoPanel(QWidget):
         puzzle_title: str,
         current: int,
         total: int,
+        moves_left: int = 1,
     ) -> None:
         """Gọi khi bắt đầu hoặc chuyển bài trong chế độ Thế cờ tàn."""
         self._mode_label.setText(f"🧩 Thế cờ tàn ({current}/{total})\n{level_name}")
@@ -211,7 +212,9 @@ class InfoPanel(QWidget):
         self._btn_undo.setVisible(False)
         self._btn_hint.setVisible(True)
         self._btn_next_puzzle.setVisible(True)
-        self.set_endgame_status(f"🎯 {puzzle_title}\nTìm nước chiếu hết trong 1 nước!")
+        self.set_endgame_status(
+            f"🎯 {puzzle_title}\nChiếu hết trong tối đa {moves_left} nước!"
+        )
 
     def set_endgame_status(self, text: str, is_error: bool = False, is_success: bool = False) -> None:
         """Cập nhật thông báo trạng thái cho chế độ Thế cờ tàn."""

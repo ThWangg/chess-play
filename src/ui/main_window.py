@@ -17,7 +17,11 @@ from PySide6.QtWidgets import (
 
 from src.core.constants import AiLevel, EndgameLevel, GameMode
 from src.core.game_state import GameState
-from src.core.puzzles import find_mate_in_1_move, get_puzzles_by_level
+from src.core.puzzles import (
+    find_defender_response,
+    find_forced_mate_move,
+    get_puzzles_by_level,
+)
 from src.ai.worker import AIWorker
 
 from .board_widget import BoardWidget
@@ -151,7 +155,7 @@ class MainWindow(QMainWindow):
         if self._state.is_ai_turn(board):
             self._trigger_ai()
 
-    # ── Thế cờ tàn (Mate in 1) ────────────────────────────────────────────────
+    # ── Thế cờ tàn (Mate in 1–4) ──────────────────────────────────────────────
     def _load_current_puzzle(self) -> None:
         """Nạp thế cờ tàn hiện tại lên bàn cờ."""
         puzzles = get_puzzles_by_level(self._state.endgame_level)
@@ -160,6 +164,7 @@ class MainWindow(QMainWindow):
         idx = self._state.puzzle_index % len(puzzles)
         self._state.puzzle_index = idx
         puzzle = puzzles[idx]
+        self._state.moves_remaining = puzzle.level
 
         # Xoay bàn cờ theo phe đi trước
         temp_board = chess.Board(puzzle.fen)
@@ -175,46 +180,100 @@ class MainWindow(QMainWindow):
             puzzle_title=puzzle.title,
             current=idx + 1,
             total=len(puzzles),
+            moves_left=puzzle.level,
         )
         self.info_panel.update_state(self.board_widget.board)
 
     def _handle_endgame_move(self, board: chess.Board) -> None:
-        """Kiểm tra nước đi trong chế độ Thế cờ tàn (buộc phải chiếu hết trong 1 nước)."""
+        """
+        Cho phép người chơi đi hết số nước quy định (N nước).
+        - Nếu chiếu hết trong <= N nước -> Thắng.
+        - Nếu hết N/N nước (hoặc hòa/hết nước) mà chưa chiếu hết -> Reset bàn cờ lại từ đầu.
+        """
         puzzles = get_puzzles_by_level(self._state.endgame_level)
         puzzle = puzzles[self._state.puzzle_index]
+        total_moves = puzzle.level
 
         if board.is_checkmate():
             self._state.solved_puzzles.add(puzzle.id)
+            used = total_moves - self._state.moves_remaining + 1
             self.info_panel.set_endgame_status(
-                f"✅ Chính xác! Chiếu hết!\n{puzzle.title}",
+                f"✅ Chính xác! Chiếu hết sau {used}/{total_moves} nước!\n{puzzle.title}",
                 is_success=True,
             )
             box = QMessageBox(self)
             box.setWindowTitle("Chúc mừng!")
-            box.setText(f"✅ Chiếu hết chính xác!\nThế cờ: {puzzle.title}")
+            box.setText(f"✅ Chiếu hết chính xác ({used}/{total_moves} nước)!\nThế cờ: {puzzle.title}")
             btn_next = box.addButton("Bài tiếp theo", QMessageBox.AcceptRole)
             box.addButton("Ở lại", QMessageBox.RejectRole)
             box.exec()
             if box.clickedButton() == btn_next:
                 self._next_endgame_puzzle()
-        else:
+            return
+
+        self._state.moves_remaining -= 1
+        used = total_moves - self._state.moves_remaining
+
+        if self._state.moves_remaining <= 0 or board.is_game_over():
             self._state.puzzle_attempts += 1
             self.board_widget.setEnabled(False)
             self.info_panel.set_endgame_status(
-                "❌ Chưa chiếu hết trong 1 nước! Đang hoàn tác để thử lại...",
+                f"❌ Đã đi hết {used}/{total_moves} nước nhưng chưa chiếu hết! Đang đặt lại bàn cờ...",
                 is_error=True,
             )
-            QTimer.singleShot(550, self._revert_endgame_move)
+            QTimer.singleShot(900, self._reset_endgame_puzzle)
+            return
 
-    def _revert_endgame_move(self) -> None:
-        """Trả lại vị trí ban đầu của thế cờ khi người chơi đi sai."""
+        # Vẫn còn lượt -> Đối thủ phản công/chống đỡ
+        self.board_widget.setEnabled(False)
+        self.info_panel.set_endgame_status(
+            f"Đã đi {used}/{total_moves} nước. Đối thủ đang suy nghĩ...",
+        )
+        QTimer.singleShot(350, self._play_endgame_defender)
+
+    def _play_endgame_defender(self) -> None:
+        """Máy đi nước chống đỡ tốt nhất trong thế cờ tàn."""
+        if not self._state.is_endgame:
+            return
+        board = self.board_widget.board
+        if board.is_game_over():
+            self._reset_endgame_puzzle()
+            return
+
+        resp = find_defender_response(board.copy(), self._state.moves_remaining)
+        if resp and resp in board.legal_moves:
+            san_str = board.san(resp)
+            self.board_widget.apply_move(resp)
+            is_white = (board.turn == chess.BLACK)
+            self.info_panel.add_move(san_str, board.fullmove_number, is_white)
+            self.info_panel.update_state(board)
+
+        if board.is_game_over() and not board.is_checkmate():
+            self.board_widget.setEnabled(False)
+            self.info_panel.set_endgame_status(
+                "❌ Ván cờ kết thúc (Hòa/Bị chiếu bí)! Đang đặt lại bàn cờ...",
+                is_error=True,
+            )
+            QTimer.singleShot(900, self._reset_endgame_puzzle)
+            return
+
+        self.board_widget.setEnabled(True)
+        puzzles = get_puzzles_by_level(self._state.endgame_level)
+        puzzle = puzzles[self._state.puzzle_index]
+        used = puzzle.level - self._state.moves_remaining
+        self.info_panel.set_endgame_status(
+            f"🎯 {puzzle.title}\nĐã đi {used}/{puzzle.level} — Còn {self._state.moves_remaining} nước!"
+        )
+
+    def _reset_endgame_puzzle(self) -> None:
+        """Đặt lại toàn bộ thế cờ tàn về trạng thái ban đầu khi hết nước mà chưa chiếu hết."""
         if not self._state.is_endgame:
             return
         self._load_current_puzzle()
         puzzles = get_puzzles_by_level(self._state.endgame_level)
         puzzle = puzzles[self._state.puzzle_index]
         self.info_panel.set_endgame_status(
-            f"❌ Nước vừa rồi chưa chiếu hết!\n🎯 {puzzle.title}",
+            f"🔄 Đã đặt lại! Hãy thử lại ({puzzle.level} nước)\n🎯 {puzzle.title}",
             is_error=True,
         )
 
@@ -224,7 +283,10 @@ class MainWindow(QMainWindow):
             return
         puzzles = get_puzzles_by_level(self._state.endgame_level)
         puzzle = puzzles[self._state.puzzle_index]
-        mate_move = find_mate_in_1_move(self.board_widget.board.copy())
+        mate_move = find_forced_mate_move(
+            self.board_widget.board.copy(),
+            self._state.moves_remaining,
+        )
         if mate_move:
             self.board_widget.show_hint(mate_move.from_square)
         self.info_panel.set_endgame_status(f"💡 Gợi ý: {puzzle.hint}")
