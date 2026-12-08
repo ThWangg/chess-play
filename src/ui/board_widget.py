@@ -108,6 +108,7 @@ class BoardWidget(QWidget):
         self._legal_dsts: set[chess.Square]   = set()
         self._last_move:  chess.Move   | None = None
         self._hint_sq:    chess.Square | None = None
+        self._allowed_color: chess.Color | None = None   # None = cho phép cả 2 bên
         self._flip         = False
         self._drag_sq:    chess.Square | None = None
         self._drag_pos:   QPointF             = QPointF()
@@ -194,14 +195,19 @@ class BoardWidget(QWidget):
 
     def reset(self) -> None:
         self.board.reset()
-        self._selected   = None
-        self._legal_dsts = set()
-        self._last_move  = None
-        self._hint_sq    = None
-        self._dragging   = False
-        self._drag_sq    = None
-        self._flip       = False
+        self._selected      = None
+        self._legal_dsts    = set()
+        self._last_move     = None
+        self._hint_sq       = None
+        self._allowed_color = None
+        self._dragging      = False
+        self._drag_sq       = None
+        self._flip          = False
         self.update()
+
+    def set_allowed_color(self, color: chess.Color | None) -> None:
+        """Giới hạn phe được phép thao tác chuột (dùng cho chế độ Online)."""
+        self._allowed_color = color
 
     def load_fen(self, fen: str, flip: bool = False) -> None:
         """Nạp thế cờ từ chuỗi FEN (dùng cho chế độ Thế cờ tàn)."""
@@ -410,6 +416,8 @@ class BoardWidget(QWidget):
             return
         piece = self.board.piece_at(sq)
         if piece and piece.color == self.board.turn:
+            if self._allowed_color is not None and piece.color != self._allowed_color:
+                return
             self._drag_sq  = sq
             self._drag_pos = event.position()
             self._dragging = False

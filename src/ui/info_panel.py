@@ -216,6 +216,35 @@ class InfoPanel(QWidget):
             f"🎯 {puzzle_title}\nChiếu hết trong tối đa {moves_left} nước!"
         )
 
+    def set_online_waiting(self, text: str) -> None:
+        """Hiển thị trạng thái chờ ghép trận / tạo phòng Online."""
+        self._mode_label.setText("🌐 Đánh trực tuyến")
+        self._ai_label.setVisible(True)
+        self._btn_resign.setVisible(False)
+        self._btn_undo.setVisible(False)
+        self._btn_hint.setVisible(False)
+        self._btn_next_puzzle.setVisible(False)
+        self.set_ai_status(text)
+
+    def set_online_mode(
+        self,
+        room_code: str,
+        opponent_name: str,
+        my_color: chess.Color,
+        transport: str = "Socket.io Relay",
+    ) -> None:
+        """Hiển thị thông tin phòng đấu Online."""
+        side = "⬜ Trắng" if my_color == chess.WHITE else "⬛ Đen"
+        self._mode_label.setText(
+            f"🌐 Online  |  Phòng: {room_code}\nBạn: {side}  vs  {opponent_name}"
+        )
+        self._ai_label.setVisible(True)
+        self._btn_resign.setVisible(True)
+        self._btn_undo.setVisible(False)
+        self._btn_hint.setVisible(False)
+        self._btn_next_puzzle.setVisible(False)
+        self.set_ai_status(f"🔗 Kênh: {transport}")
+
     def set_endgame_status(self, text: str, is_error: bool = False, is_success: bool = False) -> None:
         """Cập nhật thông báo trạng thái cho chế độ Thế cờ tàn."""
         color = "#e74c3c" if is_error else ("#2ecc71" if is_success else "#3498db")

@@ -7,9 +7,10 @@ import chess
 
 # ── Chế độ chơi ───────────────────────────────────────────────────────────────
 class GameMode:
-    PVP     = "pvp"       # Người vs Người
+    PVP     = "pvp"       # Người vs Người (cùng máy)
     PVE     = "pve"       # Người vs Máy
-    ENDGAME = "endgame"   # Thế cờ tàn (Chiếu hết trong 1 nước)
+    ENDGAME = "endgame"   # Thế cờ tàn (Chiếu hết trong 1–4 nước)
+    ONLINE  = "online"    # Đánh trực tuyến (Socket.io / WebRTC P2P)
 
 
 # ── Cấp độ Thế cờ tàn ─────────────────────────────────────────────────────────

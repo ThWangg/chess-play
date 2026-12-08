@@ -28,6 +28,11 @@ class GameState:
         self.solved_puzzles: set[str] = set()
         self.puzzle_attempts: int = 0
 
+        # Trạng thái cho chế độ Online PvP
+        self.room_code: str = ""
+        self.online_color: chess.Color = chess.WHITE
+        self.opponent_name: str = ""
+
     # ── Helpers ───────────────────────────────────────────────────────────────
     @property
     def is_pve(self) -> bool:
@@ -36,6 +41,13 @@ class GameState:
     @property
     def is_endgame(self) -> bool:
         return self.mode == GameMode.ENDGAME
+
+    @property
+    def is_online(self) -> bool:
+        return self.mode == GameMode.ONLINE
+
+    def is_my_online_turn(self, board: chess.Board) -> bool:
+        return self.is_online and board.turn == self.online_color and not self.is_game_over
 
     @property
     def ai_color(self) -> chess.Color:
