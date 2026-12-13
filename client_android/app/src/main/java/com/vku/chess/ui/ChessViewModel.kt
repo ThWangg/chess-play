@@ -51,6 +51,7 @@ data class ChessUiState(
     val statusText: String = "",
     val modeBadge: String = "Người vs Máy | Trung bình (Elo ~1200)",
     val moveRows: List<MoveRow> = emptyList(),
+    val chatMessages: List<Pair<String, String>> = emptyList(),
     val gameOverMessage: String? = null,
     val isGameOver: Boolean = false,
     val isAiThinking: Boolean = false,
@@ -128,6 +129,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                         allowedSide = null,
                         lastMove = null,
                         moveRows = emptyList(),
+                        chatMessages = emptyList(),
                         gameOverMessage = null,
                         isGameOver = false,
                         modeBadge = "Online P2P | Phòng $roomCode | Bạn: $sideLabel vs $opponent",
@@ -157,8 +159,27 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         },
-        onOpponentMove = { uci ->
-            viewModelScope.launch(Dispatchers.Main) { applyRemoteUci(uci) }
+        onOpponentMove = { uci, seq, expectedFen ->
+            viewModelScope.launch(Dispatchers.Main) { applyRemoteMove(uci, seq, expectedFen) }
+        },
+        onChatReceived = { sender, text ->
+            viewModelScope.launch(Dispatchers.Main) {
+                _uiState.update { it.copy(chatMessages = it.chatMessages + (sender to text)) }
+            }
+        },
+        onSyncRequested = {
+            viewModelScope.launch(Dispatchers.Main) {
+                val ucis = moveStack.map { it.toString() }
+                p2pManager.sendSyncState(ucis, board.fen, ucis.size)
+            }
+        },
+        onSyncStateReceived = { moves, fen, seq ->
+            viewModelScope.launch(Dispatchers.Main) { applySyncState(moves, fen, seq) }
+        },
+        onReconnecting = { msg ->
+            viewModelScope.launch(Dispatchers.Main) {
+                _uiState.update { it.copy(statusText = msg) }
+            }
         },
         onOpponentResigned = {
             viewModelScope.launch(Dispatchers.Main) {
@@ -307,6 +328,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                         allowedSide = humanSide,
                         lastMove = null,
                         moveRows = emptyList(),
+                        chatMessages = emptyList(),
                         gameOverMessage = null,
                         isGameOver = false,
                         isAiThinking = false,
@@ -332,6 +354,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                         allowedSide = null,
                         lastMove = null,
                         moveRows = emptyList(),
+                        chatMessages = emptyList(),
                         gameOverMessage = null,
                         isGameOver = false,
                         isAiThinking = false,
@@ -436,18 +459,86 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         if (currentMode == GameMode.PVE) {
             if (!checkBoardGameOver()) triggerAiMove()
         } else {
-            p2pManager.sendMove(matching.toString())
+            p2pManager.sendMove(matching.toString(), moveStack.size, board.fen)
             checkBoardGameOver()
         }
     }
 
-    private fun applyRemoteUci(uci: String) {
+    fun sendP2PChat(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || !isOnlineMode() || !onlineP2PReady) return
+        val myName = _uiState.value.userProfile?.username ?: "Bạn"
+        p2pManager.sendChat(clean)
+        _uiState.update { it.copy(chatMessages = it.chatMessages + (myName to clean)) }
+    }
+
+    fun triggerIceRestart() {
+        if (isOnlineMode()) p2pManager.triggerIceRestart()
+    }
+
+    private fun fenKey(fen: String): String = fen.split(" ").take(4).joinToString(" ")
+
+    private fun applyRemoteMove(uci: String, seq: Int, expectedFen: String) {
         if (!onlineGameActive || _uiState.value.isGameOver) return
+        val expectedSeq = moveStack.size + 1
+        if (seq > 0 && seq != expectedSeq) {
+            _uiState.update { it.copy(statusText = "Phát hiện lệch gói tin (seq $seq != $expectedSeq) - Đang đồng bộ P2P...") }
+            p2pManager.sendSyncRequest()
+            return
+        }
         val matching = board.legalMoves().firstOrNull {
             it.toString().equals(uci, ignoreCase = true)
-        } ?: return
+        }
+        if (matching == null) {
+            _uiState.update { it.copy(statusText = "Phát hiện lệch bàn cờ (Desync) - Đang đồng bộ P2P...") }
+            p2pManager.sendSyncRequest()
+            return
+        }
         pushMove(matching)
+        if (expectedFen.isNotEmpty() && fenKey(board.fen) != fenKey(expectedFen)) {
+            _uiState.update { it.copy(statusText = "Phát hiện lệch FEN Checksum - Đang đồng bộ P2P...") }
+            p2pManager.sendSyncRequest()
+            return
+        }
         checkBoardGameOver()
+    }
+
+    private fun applySyncState(movesUci: List<String>, fen: String, seq: Int) {
+        if (!isOnlineMode() || seq < moveStack.size) return
+        if (seq == moveStack.size && fen.isNotEmpty() && fenKey(board.fen) == fenKey(fen)) return
+
+        val rebuilt = Board()
+        val newStack = mutableListOf<Move>()
+        val newSans = mutableListOf<String>()
+        var ok = true
+        for (uci in movesUci) {
+            val m = rebuilt.legalMoves().firstOrNull { it.toString().equals(uci, ignoreCase = true) }
+            if (m != null) {
+                rebuilt.doMove(m)
+                newStack.add(m)
+                newSans.add(m.toString())
+            } else {
+                ok = false
+                break
+            }
+        }
+        if (!ok && fen.isNotEmpty()) {
+            rebuilt.loadFromFen(fen)
+        }
+        board = rebuilt
+        moveStack.clear()
+        moveStack.addAll(newStack)
+        sanHistory.clear()
+        sanHistory.addAll(newSans)
+        _uiState.update {
+            it.copy(
+                fen = board.fen,
+                lastMove = moveStack.lastOrNull(),
+                moveRows = buildMoveRows(),
+                statusText = "Đã tự động đồng bộ bàn cờ P2P (seq ${moveStack.size})"
+            )
+        }
+        refreshBarsAndStatus()
     }
 
     private fun pushMove(move: Move) {

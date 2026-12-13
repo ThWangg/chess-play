@@ -76,5 +76,5 @@ CLR_BG_SIDEBAR  = "#21201d"
 CLR_BG_PANEL    = "#262421"
 CLR_BTN_GREEN   = "#81b64c"
 
-DEFAULT_SERVER_URL = "https://remarry-errand-verbose.ngrok-free.dev"
+DEFAULT_SERVER_URL = "https://chess-vku-signaling.onrender.com"
 

@@ -183,6 +183,8 @@ class MainWindow(QMainWindow):
         self.info_panel.draw_clicked.connect(self._offer_draw)
         self.info_panel.resign_clicked.connect(self._resign)
         self.info_panel.copy_room_clicked.connect(self._copy_room_code)
+        self.info_panel.chat_sent.connect(self._send_p2p_chat)
+        self.info_panel.ice_restart_clicked.connect(self._manual_ice_restart)
 
         # Mặc định khởi động vào Người vs Máy (Trung bình)
         self._state.set_mode(GameMode.PVE, ai_level=AiLevel.MEDIUM, human_color=chess.WHITE)
@@ -372,7 +374,11 @@ class MainWindow(QMainWindow):
         self._refresh_bars_and_status()
 
         if self._state.is_online and self._net_worker:
-            self._net_worker.send_move(move.uci())
+            self._net_worker.send_move(
+                move.uci(),
+                seq=len(board.move_stack),
+                fen=board.fen(),
+            )
 
         if board.is_game_over():
             self._show_game_over(board)
@@ -399,6 +405,10 @@ class MainWindow(QMainWindow):
         self._net_worker.match_found.connect(self._on_online_match_found)
         self._net_worker.p2p_ready.connect(self._on_online_p2p_ready)
         self._net_worker.opponent_move.connect(self._on_online_opponent_move)
+        self._net_worker.chat_received.connect(self.info_panel.add_chat_message)
+        self._net_worker.sync_requested.connect(self._on_online_sync_requested)
+        self._net_worker.sync_state_received.connect(self._on_online_sync_state)
+        self._net_worker.reconnecting.connect(self.info_panel.set_ai_status)
         self._net_worker.opponent_resigned.connect(self._on_online_opponent_resigned)
         self._net_worker.draw_offered.connect(self._on_online_draw_offered)
         self._net_worker.draw_accepted.connect(self._on_online_draw_accepted)
@@ -432,6 +442,7 @@ class MainWindow(QMainWindow):
             self.board_widget.flip()
         self.board_widget.setEnabled(False)
         self.info_panel.clear_history()
+        self.info_panel.clear_chat()
         self.info_panel.set_online_mode(room_code, opponent_name, my_color)
         self._refresh_bars_and_status()
 
@@ -442,25 +453,101 @@ class MainWindow(QMainWindow):
         if self._time_limit_sec > 0:
             self._clock_timer.start()
 
-    def _on_online_opponent_move(self, uci: str) -> None:
+    def _send_p2p_chat(self, text: str) -> None:
+        if not self._state.is_online or not self._net_worker:
+            return
+        self._net_worker.send_chat(text)
+        my_name = self._user_profile["username"] if self._user_profile else "Bạn"
+        self.info_panel.add_chat_message(my_name, text)
+
+    def _manual_ice_restart(self) -> None:
+        if self._state.is_online and self._net_worker:
+            self._net_worker.trigger_ice_restart()
+
+    @staticmethod
+    def _fen_key(fen: str) -> str:
+        return " ".join(fen.split()[:4])
+
+    def _on_online_opponent_move(self, uci: str, seq: int, expected_fen: str) -> None:
         if not self._state.is_online:
             return
         board = self.board_widget.board
+        expected_seq = len(board.move_stack) + 1
+        if seq > 0 and seq != expected_seq:
+            self.info_panel.set_ai_status(
+                f"Phát hiện lệch thứ tự gói tin (seq {seq} != {expected_seq}) - Đang đồng bộ P2P..."
+            )
+            if self._net_worker:
+                self._net_worker.send_sync_request()
+            return
         try:
             move = chess.Move.from_uci(uci)
         except ValueError:
             return
         if move not in board.legal_moves:
+            self.info_panel.set_ai_status("Phát hiện lệch bàn cờ (Desync) - Đang đồng bộ P2P...")
+            if self._net_worker:
+                self._net_worker.send_sync_request()
             return
 
         san_str = board.san(move)
         self.board_widget.apply_move(move)
+        if expected_fen and self._fen_key(board.fen()) != self._fen_key(expected_fen):
+            self.info_panel.set_ai_status("Phát hiện lệch FEN Checksum - Đang đồng bộ P2P...")
+            if self._net_worker:
+                self._net_worker.send_sync_request()
+            return
+
         is_white = board.turn == chess.BLACK
         self.info_panel.add_move(san_str, board.fullmove_number, is_white)
         self._refresh_bars_and_status()
 
         if board.is_game_over():
             self._show_game_over(board)
+
+    def _on_online_sync_requested(self) -> None:
+        if not self._state.is_online or not self._net_worker:
+            return
+        board = self.board_widget.board
+        moves_uci = [m.uci() for m in board.move_stack]
+        self._net_worker.send_sync_state(moves_uci, board.fen(), len(moves_uci))
+
+    def _on_online_sync_state(self, moves_uci: list, fen: str, seq: int) -> None:
+        if not self._state.is_online:
+            return
+        cur_board = self.board_widget.board
+        if seq < len(cur_board.move_stack):
+            return
+        if seq == len(cur_board.move_stack) and fen and self._fen_key(cur_board.fen()) == self._fen_key(fen):
+            return
+
+        rebuilt = chess.Board()
+        self.info_panel.clear_history()
+        ok = True
+        for uci in moves_uci:
+            try:
+                m = chess.Move.from_uci(str(uci))
+                if m in rebuilt.legal_moves:
+                    san = rebuilt.san(m)
+                    rebuilt.push(m)
+                    self.info_panel.add_move(san, rebuilt.fullmove_number, rebuilt.turn == chess.BLACK)
+                else:
+                    ok = False
+                    break
+            except ValueError:
+                ok = False
+                break
+
+        if not ok and fen:
+            rebuilt.set_fen(fen)
+
+        self.board_widget.board = rebuilt
+        self.board_widget._selected = None
+        self.board_widget._legal_dsts = set()
+        self.board_widget._last_move = rebuilt.peek() if rebuilt.move_stack else None
+        self.board_widget.update()
+        self._refresh_bars_and_status()
+        self.info_panel.set_ai_status(f"Đã tự động đồng bộ bàn cờ P2P (seq {len(rebuilt.move_stack)})")
 
     def _on_online_transport_changed(self, transport: str) -> None:
         if self._state.is_online and self._state.room_code:

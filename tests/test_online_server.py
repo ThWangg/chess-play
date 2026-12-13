@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aiortc import RTCPeerConnection, RTCSessionDescription
+from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
 from server import db
 from server.room_manager import RoomManager
@@ -86,8 +86,9 @@ class TestServerAuthAndHistory(unittest.TestCase):
 class TestPureP2PLoopback(unittest.TestCase):
     def test_aiortc_datachannel_move_exchange(self) -> None:
         async def run_loopback() -> list[str]:
-            pc1 = RTCPeerConnection()
-            pc2 = RTCPeerConnection()
+            cfg = RTCConfiguration(iceServers=[])
+            pc1 = RTCPeerConnection(configuration=cfg)
+            pc2 = RTCPeerConnection(configuration=cfg)
             received: list[str] = []
             done = asyncio.Event()
 
@@ -96,17 +97,22 @@ class TestPureP2PLoopback(unittest.TestCase):
                 @channel.on("message")
                 def on_msg(msg: str) -> None:
                     received.append(msg)
-                    done.set()
+                    if len(received) >= 3:
+                        done.set()
 
             dc1 = pc1.createDataChannel("chess-moves")
 
             @dc1.on("open")
             def on_open() -> None:
-                dc1.send(json.dumps({"type": "move", "uci": "e2e4"}))
+                dc1.send(json.dumps({"type": "move", "uci": "e2e4", "seq": 1, "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"}))
+                dc1.send(json.dumps({"type": "chat", "sender": "Alice", "text": "hello p2p"}))
+                dc1.send(json.dumps({"type": "sync_state", "moves": ["e2e4"], "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1", "seq": 1}))
 
             offer = await pc1.createOffer()
             await pc1.setLocalDescription(offer)
-            while pc1.iceGatheringState != "complete":
+            for _ in range(100):
+                if pc1.iceGatheringState == "complete":
+                    break
                 await asyncio.sleep(0.02)
 
             await pc2.setRemoteDescription(
@@ -114,7 +120,9 @@ class TestPureP2PLoopback(unittest.TestCase):
             )
             answer = await pc2.createAnswer()
             await pc2.setLocalDescription(answer)
-            while pc2.iceGatheringState != "complete":
+            for _ in range(100):
+                if pc2.iceGatheringState == "complete":
+                    break
                 await asyncio.sleep(0.02)
 
             await pc1.setRemoteDescription(
@@ -127,8 +135,12 @@ class TestPureP2PLoopback(unittest.TestCase):
             return received
 
         msgs = asyncio.run(run_loopback())
-        self.assertEqual(len(msgs), 1)
-        self.assertEqual(json.loads(msgs[0])["uci"], "e2e4")
+        self.assertEqual(len(msgs), 3)
+        parsed = [json.loads(m) for m in msgs]
+        self.assertEqual(parsed[0]["uci"], "e2e4")
+        self.assertEqual(parsed[0]["seq"], 1)
+        self.assertEqual(parsed[1]["type"], "chat")
+        self.assertEqual(parsed[2]["type"], "sync_state")
 
 
 if __name__ == "__main__":

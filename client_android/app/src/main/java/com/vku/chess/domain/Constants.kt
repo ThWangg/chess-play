@@ -42,7 +42,7 @@ object TimeControl {
 }
 
 object ServerConfig {
-    const val DEFAULT_URL = "https://remarry-errand-verbose.ngrok-free.dev"
+    const val DEFAULT_URL = "https://chess-vku-signaling.onrender.com"
 }
 
 object ChessColors {

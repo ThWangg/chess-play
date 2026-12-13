@@ -282,12 +282,79 @@ private fun PlayTab(state: ChessUiState, vm: ChessViewModel) {
                 ActionBtn("Cầu hòa", ChessColors.ButtonNormal, Modifier.weight(1f), !state.isGameOver) {
                     vm.offerDraw()
                 }
+                ActionBtn("Nối lại P2P", ChessColors.ButtonNormal, Modifier.weight(1f)) {
+                    vm.triggerIceRestart()
+                }
             }
             ActionBtn(
                 text = if (state.isGameOver) "Chơi lại" else "Đầu hàng",
                 bg = if (state.isGameOver) ChessColors.AccentGreen else ChessColors.Danger,
                 modifier = Modifier.weight(1f)
             ) { vm.resign() }
+        }
+
+        if (isOnline) {
+            P2PChatStrip(
+                messages = state.chatMessages,
+                onSend = vm::sendP2PChat
+            )
+        }
+    }
+}
+
+@Composable
+private fun P2PChatStrip(
+    messages: List<Pair<String, String>>,
+    onSend: (String) -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(ChessColors.BgPanel, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        val latest = messages.takeLast(2)
+        if (latest.isEmpty()) {
+            Text("Chat P2P (DataChannel): Chưa có tin nhắn", color = ChessColors.TextMuted, fontSize = 11.sp)
+        } else {
+            latest.forEach { (sender, text) ->
+                Text(
+                    text = "$sender: $text",
+                    color = ChessColors.TextPrimary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = { Text("Nhắn trực tiếp P2P...", fontSize = 11.sp, color = ChessColors.TextMuted) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = ChessColors.TextPrimary,
+                    unfocusedTextColor = ChessColors.TextPrimary,
+                    focusedBorderColor = ChessColors.AccentGreen,
+                    unfocusedBorderColor = ChessColors.ButtonBorder,
+                    focusedContainerColor = ChessColors.BgDark,
+                    unfocusedContainerColor = ChessColors.BgDark
+                )
+            )
+            ActionBtn("Gửi", ChessColors.AccentGreen, Modifier.width(64.dp)) {
+                if (draft.isNotBlank()) {
+                    onSend(draft)
+                    draft = ""
+                }
+            }
         }
     }
 }

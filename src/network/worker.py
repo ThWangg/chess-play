@@ -1,8 +1,10 @@
 """
 NetworkWorker: QThread chạy asyncio event loop cho kết nối Online Pure P2P.
-- Kết nối tới Signaling Server (FastAPI + Socket.io) CHỈ để ghép trận & trao đổi SDP/ICE.
-- 100% nước đi, đầu hàng, cầu hòa, tái đấu và ping/pong đi trực tiếp qua WebRTC DataChannel.
-- Hỗ trợ: Windows <-> Windows, Windows <-> Android, Android <-> Android.
+Tính năng Lập trình mạng P2P thuần:
+- Signaling Hub (FastAPI + Socket.io) CHỈ ghép trận & trao đổi SDP/ICE.
+- WebRTC DataChannel truyền 100%: move (kèm seq + fen checksum), chat, sync_request/sync_state,
+  draw, resign, rematch, và ping/pong đo RTT.
+- ICE Restart tự động nối lại kênh P2P khi mạng gián đoạn ngắn (Wi-Fi <-> 4G / drop).
 """
 from __future__ import annotations
 
@@ -29,21 +31,25 @@ STUN_SERVER = "stun:stun.l.google.com:19302"
 
 
 class NetworkWorker(QThread):
-    connected         = Signal()
-    room_created      = Signal(str)           # room_code
-    queue_waiting     = Signal(str)           # message
-    match_found       = Signal(str, str, str) # room_code, color, opponent_name
-    p2p_ready         = Signal()              # DataChannel opened
-    opponent_move     = Signal(str)           # uci
-    opponent_resigned = Signal()
-    draw_offered      = Signal()
-    draw_declined     = Signal()
-    draw_accepted     = Signal()
-    rematch_offered   = Signal()
-    rematch_accepted  = Signal()
-    opponent_left     = Signal(str)           # reason
-    transport_changed = Signal(str)           # "Đang thiết lập WebRTC P2P..." | "WebRTC P2P (RTT: X ms)"
-    error_occurred    = Signal(str)           # message
+    connected           = Signal()
+    room_created        = Signal(str)             # room_code
+    queue_waiting       = Signal(str)             # message
+    match_found         = Signal(str, str, str)   # room_code, color, opponent_name
+    p2p_ready           = Signal()                # DataChannel opened
+    opponent_move       = Signal(str, int, str)   # uci, seq, expected_fen
+    chat_received       = Signal(str, str)        # sender, text
+    sync_requested      = Signal()                # peer asks for full state
+    sync_state_received = Signal(list, str, int)  # moves_uci, fen, seq
+    opponent_resigned   = Signal()
+    draw_offered        = Signal()
+    draw_declined       = Signal()
+    draw_accepted       = Signal()
+    rematch_offered     = Signal()
+    rematch_accepted    = Signal()
+    reconnecting        = Signal(str)             # ICE restart status
+    opponent_left       = Signal(str)             # reason
+    transport_changed   = Signal(str)             # "WebRTC P2P Direct (RTT: X ms)"
+    error_occurred      = Signal(str)             # message
 
     def __init__(
         self,
@@ -64,11 +70,26 @@ class NetworkWorker(QThread):
         self._pc: RTCPeerConnection | None = None
         self._dc = None
         self._p2p_ready = False
+        self._is_initiator = False
+        self._had_match = False
+        self._restarting = False
+        self._restart_attempts = 0
         self._pending_ice: list[dict] = []
 
     # ── Public thread-safe API ────────────────────────────────────────────────
-    def send_move(self, uci: str) -> None:
-        self._send_dc_json({"type": "move", "uci": uci})
+    def send_move(self, uci: str, seq: int = 0, fen: str = "") -> None:
+        self._send_dc_json({"type": "move", "uci": uci, "seq": seq, "fen": fen})
+
+    def send_chat(self, text: str) -> None:
+        clean = text.strip()
+        if clean:
+            self._send_dc_json({"type": "chat", "sender": self._player_name, "text": clean})
+
+    def send_sync_request(self) -> None:
+        self._send_dc_json({"type": "sync_request"})
+
+    def send_sync_state(self, moves_uci: list[str], fen: str, seq: int) -> None:
+        self._send_dc_json({"type": "sync_state", "moves": moves_uci, "fen": fen, "seq": seq})
 
     def send_resign(self) -> None:
         self._send_dc_json({"type": "resign"})
@@ -84,6 +105,10 @@ class NetworkWorker(QThread):
 
     def send_rematch_accept(self) -> None:
         self._send_dc_json({"type": "rematch_accept"})
+
+    def trigger_ice_restart(self) -> None:
+        if self._loop and self._loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._perform_ice_restart(), self._loop)
 
     def _send_dc_json(self, payload: dict) -> None:
         if self._loop and self._loop.is_running():
@@ -111,12 +136,15 @@ class NetworkWorker(QThread):
 
     async def _main(self) -> None:
         self._stop_event = asyncio.Event()
-        sio = socketio.AsyncClient(reconnection=False)
+        sio = socketio.AsyncClient(reconnection=True, reconnection_attempts=5, reconnection_delay=1)
         self._sio = sio
 
         @sio.event
         async def connect() -> None:
             self.connected.emit()
+            if self._had_match and self._room_code:
+                await sio.emit("rejoin_room", {"room_code": self._room_code})
+                return
             if self._action == "create":
                 await sio.emit("create_room", {"player_name": self._player_name})
             elif self._action == "join":
@@ -129,7 +157,7 @@ class NetworkWorker(QThread):
 
         @sio.event
         async def disconnect() -> None:
-            if not self._stop_event.is_set() and not self._p2p_ready:
+            if not self._stop_event.is_set() and not self._p2p_ready and not self._had_match:
                 self.opponent_left.emit("Mất kết nối tới Signaling Server.")
 
         @sio.on("room_created")
@@ -151,10 +179,12 @@ class NetworkWorker(QThread):
             self._room_code = data["room_code"]
             color = data["color"]
             opponent = data.get("opponent", "Đối thủ")
-            is_initiator = bool(data.get("is_initiator", False))
+            self._is_initiator = bool(data.get("is_initiator", False))
+            self._had_match = True
+            self._restart_attempts = 0
             self.transport_changed.emit("Đang thiết lập kênh WebRTC P2P...")
             self.match_found.emit(self._room_code, color, opponent)
-            asyncio.create_task(self._setup_webrtc(is_initiator))
+            asyncio.create_task(self._setup_webrtc(self._is_initiator, is_restart=False))
 
         @sio.on("webrtc_signal")
         async def on_webrtc_signal(data: dict) -> None:
@@ -162,7 +192,8 @@ class NetworkWorker(QThread):
 
         @sio.on("opponent_left")
         async def on_opponent_left(data: dict) -> None:
-            self.opponent_left.emit(data.get("reason", "Đối thủ đã thoát."))
+            if not self._p2p_ready:
+                self.opponent_left.emit(data.get("reason", "Đối thủ đã thoát."))
 
         try:
             await sio.connect(
@@ -190,7 +221,7 @@ class NetworkWorker(QThread):
         if self._p2p_ready and self._dc and self._dc.readyState == "open":
             self._dc.send(json.dumps(payload))
         else:
-            self.error_occurred.emit("Kênh P2P WebRTC chưa sẵn sàng hoặc bị chặn NAT.")
+            self.error_occurred.emit("Kênh P2P WebRTC chưa sẵn sàng hoặc đang nối lại (ICE Restart).")
 
     async def _ping_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -202,19 +233,28 @@ class NetworkWorker(QThread):
                 except Exception:
                     pass
 
-    def _attach_datachannel(self, dc) -> None:
+    def _attach_datachannel(self, dc, is_restart: bool = False) -> None:
         self._dc = dc
 
         @dc.on("open")
         def on_open() -> None:
             self._p2p_ready = True
+            self._restarting = False
+            self._restart_attempts = 0
             self.transport_changed.emit("WebRTC P2P Direct")
             self.p2p_ready.emit()
+            if is_restart:
+                # Sau khi ICE Restart thành công -> đồng bộ lại bàn cờ tránh mất nước
+                try:
+                    dc.send(json.dumps({"type": "sync_request"}))
+                except Exception:
+                    pass
 
         @dc.on("close")
         def on_close() -> None:
             self._p2p_ready = False
-            self.transport_changed.emit("Kênh P2P đã đóng")
+            if not self._stop_event.is_set() and not self._restarting:
+                self.transport_changed.emit("Kênh P2P tạm gián đoạn")
 
         @dc.on("message")
         def on_message(msg: str) -> None:
@@ -224,7 +264,24 @@ class NetworkWorker(QThread):
                 payload = json.loads(msg)
                 mtype = payload.get("type")
                 if mtype == "move" and payload.get("uci"):
-                    self.opponent_move.emit(payload["uci"])
+                    self.opponent_move.emit(
+                        payload["uci"],
+                        int(payload.get("seq", 0)),
+                        str(payload.get("fen", "")),
+                    )
+                elif mtype == "chat" and payload.get("text"):
+                    self.chat_received.emit(
+                        str(payload.get("sender", "Đối thủ")),
+                        str(payload["text"]),
+                    )
+                elif mtype == "sync_request":
+                    self.sync_requested.emit()
+                elif mtype == "sync_state":
+                    self.sync_state_received.emit(
+                        list(payload.get("moves", [])),
+                        str(payload.get("fen", "")),
+                        int(payload.get("seq", 0)),
+                    )
                 elif mtype == "resign":
                     self.opponent_resigned.emit()
                 elif mtype == "draw_offer":
@@ -253,40 +310,98 @@ class NetworkWorker(QThread):
         while pc.iceGatheringState != "complete" and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
 
-    async def _setup_webrtc(self, is_initiator: bool) -> None:
+    async def _schedule_ice_restart(self, pc: RTCPeerConnection) -> None:
+        await asyncio.sleep(1.5)
+        if self._stop_event.is_set() or self._pc is not pc:
+            return
+        if pc.iceConnectionState in ("connected", "completed"):
+            return
+        await self._perform_ice_restart()
+
+    async def _perform_ice_restart(self) -> None:
+        if self._restarting or self._stop_event.is_set() or not self._had_match:
+            return
+        if self._restart_attempts >= 3:
+            self.error_occurred.emit(
+                "ICE Restart thất bại sau 3 lần thử (mạng mất kết nối hoặc bị chặn NAT)."
+            )
+            return
+
+        self._restarting = True
+        self._p2p_ready = False
+        self._restart_attempts += 1
+        msg = f"Mạng gián đoạn - Đang ICE Restart lần {self._restart_attempts}/3..."
+        self.reconnecting.emit(msg)
+        self.transport_changed.emit(msg)
+
+        # Đảm bảo Signaling Socket.io đang kết nối để trao đổi SDP mới
+        if self._sio and not self._sio.connected:
+            try:
+                await self._sio.connect(
+                    self._server_url,
+                    headers={"ngrok-skip-browser-warning": "true"},
+                    transports=["websocket", "polling"],
+                )
+            except Exception:
+                pass
+        if self._sio and self._sio.connected and self._room_code:
+            await self._sio.emit("rejoin_room", {"room_code": self._room_code})
+            await asyncio.sleep(0.2)
+
+        if self._is_initiator:
+            await self._setup_webrtc(is_initiator=True, is_restart=True)
+        else:
+            # Báo cho Initiator khởi tạo lại ICE Offer mới
+            if self._sio and self._sio.connected and self._room_code:
+                await self._sio.emit(
+                    "webrtc_signal",
+                    {"room_code": self._room_code, "type": "ice_restart_request", "payload": {}},
+                )
+
+    async def _setup_webrtc(self, is_initiator: bool, is_restart: bool = False) -> None:
         try:
+            if self._pc is not None:
+                try:
+                    await self._pc.close()
+                except Exception:
+                    pass
+                self._pc = None
+            self._pending_ice.clear()
+
             config = RTCConfiguration(iceServers=[RTCIceServer(urls=[STUN_SERVER])])
             pc = RTCPeerConnection(configuration=config)
             self._pc = pc
 
             @pc.on("datachannel")
             def on_datachannel(channel) -> None:
-                self._attach_datachannel(channel)
+                self._attach_datachannel(channel, is_restart=is_restart)
 
             @pc.on("iceconnectionstatechange")
             async def on_ice_state() -> None:
-                if pc.iceConnectionState == "failed":
-                    self.error_occurred.emit(
-                        "Kết nối P2P thất bại (do NAT đối xứng / Firewall chặn UDP)."
-                    )
+                if self._stop_event.is_set() or self._pc is not pc:
+                    return
+                if pc.iceConnectionState in ("disconnected", "failed"):
+                    asyncio.create_task(self._schedule_ice_restart(pc))
 
             if is_initiator:
                 dc = pc.createDataChannel("chess-moves")
-                self._attach_datachannel(dc)
+                self._attach_datachannel(dc, is_restart=is_restart)
                 offer = await pc.createOffer()
                 await pc.setLocalDescription(offer)
                 await self._wait_ice_complete(pc)
                 local = pc.localDescription
                 if self._sio and self._sio.connected and local:
+                    sig_type = "ice_restart_offer" if is_restart else "offer"
                     await self._sio.emit(
                         "webrtc_signal",
                         {
                             "room_code": self._room_code,
-                            "type": "offer",
+                            "type": sig_type,
                             "payload": {"sdp": local.sdp, "type": local.type},
                         },
                     )
         except Exception as exc:
+            self._restarting = False
             self.error_occurred.emit(f"Lỗi khởi tạo WebRTC P2P: {exc}")
 
     async def _flush_pending_ice(self) -> None:
@@ -313,9 +428,16 @@ class NetworkWorker(QThread):
         try:
             sig_type = data.get("type")
             payload = data.get("payload", {})
-            if sig_type == "offer":
-                if self._pc is None:
-                    await self._setup_webrtc(is_initiator=False)
+            if sig_type == "ice_restart_request":
+                if self._is_initiator:
+                    self._restarting = False
+                    await self._perform_ice_restart()
+                return
+
+            if sig_type in ("offer", "ice_restart_offer"):
+                is_restart = sig_type == "ice_restart_offer"
+                if self._pc is None or is_restart:
+                    await self._setup_webrtc(is_initiator=False, is_restart=is_restart)
                 assert self._pc is not None
                 await self._pc.setRemoteDescription(
                     RTCSessionDescription(sdp=payload["sdp"], type=payload["type"])
@@ -326,15 +448,16 @@ class NetworkWorker(QThread):
                 await self._wait_ice_complete(self._pc)
                 local = self._pc.localDescription
                 if self._sio and self._sio.connected and local:
+                    ans_type = "ice_restart_answer" if is_restart else "answer"
                     await self._sio.emit(
                         "webrtc_signal",
                         {
                             "room_code": self._room_code,
-                            "type": "answer",
+                            "type": ans_type,
                             "payload": {"sdp": local.sdp, "type": local.type},
                         },
                     )
-            elif sig_type == "answer" and self._pc:
+            elif sig_type in ("answer", "ice_restart_answer") and self._pc:
                 await self._pc.setRemoteDescription(
                     RTCSessionDescription(sdp=payload["sdp"], type=payload["type"])
                 )
@@ -345,4 +468,5 @@ class NetworkWorker(QThread):
                 else:
                     self._pending_ice.append(payload)
         except Exception as exc:
+            self._restarting = False
             self.error_occurred.emit(f"Lỗi trao đổi tín hiệu WebRTC: {exc}")

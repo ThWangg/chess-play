@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
+    QListWidget,
     QPushButton,
     QSizePolicy,
     QTableWidget,
@@ -21,12 +23,14 @@ from PySide6.QtWidgets import (
 
 
 class InfoPanel(QWidget):
-    new_game_clicked  = Signal()
-    flip_clicked      = Signal()
-    undo_clicked      = Signal()
-    draw_clicked      = Signal()
-    resign_clicked    = Signal()
-    copy_room_clicked = Signal()
+    new_game_clicked    = Signal()
+    flip_clicked        = Signal()
+    undo_clicked        = Signal()
+    draw_clicked        = Signal()
+    resign_clicked      = Signal()
+    copy_room_clicked   = Signal()
+    chat_sent           = Signal(str)
+    ice_restart_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -128,6 +132,64 @@ class InfoPanel(QWidget):
         self._move_table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         root.addWidget(self._move_table)
 
+        # Khung Chat P2P trực tiếp (ẩn khi PvE, hiện khi Online P2P)
+        self._chat_container = QWidget()
+        chat_lay = QVBoxLayout(self._chat_container)
+        chat_lay.setContentsMargins(0, 4, 0, 0)
+        chat_lay.setSpacing(4)
+
+        chat_lbl = QLabel("Chat P2P (DataChannel)")
+        chat_lbl.setFont(QFont("Arial", 9, QFont.Bold))
+        chat_lbl.setStyleSheet("color: #bababa; background: transparent;")
+        chat_lay.addWidget(chat_lbl)
+
+        self._chat_list = QListWidget()
+        self._chat_list.setFixedHeight(96)
+        self._chat_list.setFocusPolicy(Qt.NoFocus)
+        self._chat_list.setWordWrap(True)
+        self._chat_list.setStyleSheet("""
+            QListWidget {
+                background-color: #1e1d1a;
+                color: #e6e6e6;
+                border: none;
+                border-radius: 5px;
+                font-size: 11px;
+                padding: 3px;
+            }
+        """)
+        chat_lay.addWidget(self._chat_list)
+
+        chat_row = QHBoxLayout()
+        chat_row.setSpacing(4)
+        self._chat_input = QLineEdit()
+        self._chat_input.setPlaceholderText("Nhắn trực tiếp P2P...")
+        self._chat_input.setStyleSheet("""
+            QLineEdit {
+                background-color: #302e2b; color: #ffffff;
+                border: 1px solid #4a4743; border-radius: 4px;
+                padding: 4px 6px; font-size: 11px;
+            }
+        """)
+        self._chat_input.returnPressed.connect(self._emit_chat)
+        chat_row.addWidget(self._chat_input, stretch=1)
+
+        btn_send_chat = QPushButton("Gửi")
+        btn_send_chat.setFixedWidth(48)
+        btn_send_chat.setStyleSheet("""
+            QPushButton {
+                background-color: #81b64c; color: #ffffff;
+                border: none; border-radius: 4px; padding: 5px;
+                font-size: 11px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #95c95f; }
+        """)
+        btn_send_chat.clicked.connect(self._emit_chat)
+        chat_row.addWidget(btn_send_chat)
+        chat_lay.addLayout(chat_row)
+
+        self._chat_container.setVisible(False)
+        root.addWidget(self._chat_container)
+
         _BTN_GREEN = """
             QPushButton {
                 background-color: #81b64c; color: #ffffff;
@@ -186,11 +248,32 @@ class InfoPanel(QWidget):
         row2.addWidget(self._btn_resign)
         root.addLayout(row2)
 
+        self._btn_reconnect = QPushButton("Nối lại P2P (ICE Restart)")
+        self._btn_reconnect.setStyleSheet(_BTN)
+        self._btn_reconnect.clicked.connect(self.ice_restart_clicked)
+        self._btn_reconnect.setVisible(False)
+        root.addWidget(self._btn_reconnect)
+
+    def _emit_chat(self) -> None:
+        txt = self._chat_input.text().strip()
+        if txt:
+            self._chat_input.clear()
+            self.chat_sent.emit(txt)
+
+    def add_chat_message(self, sender: str, text: str) -> None:
+        self._chat_list.addItem(f"{sender}: {text}")
+        self._chat_list.scrollToBottom()
+
+    def clear_chat(self) -> None:
+        self._chat_list.clear()
+
     # ── Public API ────────────────────────────────────────────────────────────
     def set_pve_mode(self, level_name: str) -> None:
         self._mode_label.setText(f"Người vs Máy | {level_name}")
         self._sub_label.setVisible(True)
         self._btn_copy_room.setVisible(False)
+        self._chat_container.setVisible(False)
+        self._btn_reconnect.setVisible(False)
         self._btn_undo.setVisible(True)
         self._btn_draw.setVisible(False)
         self._btn_resign.setVisible(True)
@@ -200,6 +283,8 @@ class InfoPanel(QWidget):
         self._mode_label.setText("Tìm trận / Phòng bạn bè (P2P)")
         self._sub_label.setVisible(True)
         self._btn_copy_room.setVisible(show_copy)
+        self._chat_container.setVisible(False)
+        self._btn_reconnect.setVisible(False)
         self._btn_undo.setVisible(False)
         self._btn_draw.setVisible(False)
         self._btn_resign.setVisible(False)
@@ -218,6 +303,8 @@ class InfoPanel(QWidget):
         )
         self._sub_label.setVisible(True)
         self._btn_copy_room.setVisible(False)
+        self._chat_container.setVisible(True)
+        self._btn_reconnect.setVisible(True)
         self._btn_undo.setVisible(False)
         self._btn_draw.setVisible(True)
         self._btn_resign.setVisible(True)

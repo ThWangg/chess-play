@@ -163,4 +163,14 @@ async def webrtc_signal(sid: str, data: dict) -> None:
     await sio.emit("webrtc_signal", data, room=code, skip_sid=sid)
 
 
+@sio.event
+async def rejoin_room(sid: str, data: dict) -> None:
+    """Cho phép peer nối lại phòng Signaling khi thực hiện ICE Restart sau rớt mạng ngắn."""
+    code = ((data or {}).get("room_code") or "").strip().upper()
+    if not code:
+        return
+    await sio.enter_room(sid, code)
+    await sio.emit("rejoin_ok", {"room_code": code}, to=sid)
+
+
 app = socketio.ASGIApp(sio, other_asgi_app=fastapi_app)
