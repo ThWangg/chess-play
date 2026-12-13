@@ -15,6 +15,9 @@ import org.webrtc.RtpReceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.Timer
 import java.util.TimerTask
 
@@ -37,7 +40,8 @@ class PureP2PManager(
     private val onRematchOffered: () -> Unit,
     private val onRematchAccepted: () -> Unit,
     private val onOpponentLeft: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onLog: (String) -> Unit = {}
 ) {
     private var socket: Socket? = null
     private var factory: PeerConnectionFactory? = null
@@ -68,6 +72,24 @@ class PureP2PManager(
         )
         private const val DC_LABEL = "chess-moves"
         private var factoryInitialized = false
+    }
+
+    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    private fun log(msg: String) {
+        val ts = synchronized(timeFmt) { timeFmt.format(Date()) }
+        onLog("[$ts] $msg")
+    }
+
+    private fun summarizeSdpCands(sdp: String): List<String> {
+        val out = mutableListOf<String>()
+        sdp.lines().forEach { line ->
+            if (line.startsWith("a=candidate:")) {
+                val p = line.split(" ")
+                if (p.size >= 8) out.add("${p[7]} ${p[4]}:${p[5]} (${p[2]})")
+            }
+        }
+        return out
     }
 
     private fun ensureFactory() {
@@ -113,23 +135,35 @@ class PureP2PManager(
             socket = sio
 
             sio.on(Socket.EVENT_CONNECT) {
+                log("[SIG] Connected to $cleanUrl")
                 if (hadMatch && roomCode.isNotEmpty()) {
+                    log("[SIG] Emit rejoin_room ($roomCode)")
                     sio.emit("rejoin_room", JSONObject().put("room_code", roomCode))
                     return@on
                 }
                 when (action) {
-                    "create" -> sio.emit("create_room", JSONObject().put("player_name", cleanName))
-                    "join" -> sio.emit(
-                        "join_room",
-                        JSONObject().put("room_code", cleanCode).put("player_name", cleanName)
-                    )
-                    else -> sio.emit("quick_match", JSONObject().put("player_name", cleanName))
+                    "create" -> {
+                        log("[SIG] Emit create_room (player=$cleanName)")
+                        sio.emit("create_room", JSONObject().put("player_name", cleanName))
+                    }
+                    "join" -> {
+                        log("[SIG] Emit join_room (code=$cleanCode, player=$cleanName)")
+                        sio.emit(
+                            "join_room",
+                            JSONObject().put("room_code", cleanCode).put("player_name", cleanName)
+                        )
+                    }
+                    else -> {
+                        log("[SIG] Emit quick_match (player=$cleanName)")
+                        sio.emit("quick_match", JSONObject().put("player_name", cleanName))
+                    }
                 }
             }
 
             sio.on(Socket.EVENT_CONNECT_ERROR) { args ->
+                val detail = args.firstOrNull()?.toString() ?: "Không thể kết nối server"
+                log("[SIG] CONNECT_ERROR: $detail")
                 if (!hadMatch) {
-                    val detail = args.firstOrNull()?.toString() ?: "Không thể kết nối server"
                     onError("Lỗi kết nối Signaling ($cleanUrl): $detail")
                 }
             }
@@ -137,17 +171,21 @@ class PureP2PManager(
             sio.on("room_created") { args ->
                 val data = args.firstOrNull() as? JSONObject ?: return@on
                 roomCode = data.optString("room_code", "")
+                log("[SIG] room_created: $roomCode")
                 onRoomCreated(roomCode)
             }
 
             sio.on("queue_waiting") { args ->
                 val data = args.firstOrNull() as? JSONObject ?: return@on
+                log("[SIG] queue_waiting")
                 onQueueWaiting(data.optString("message", "Đang tìm đối thủ..."))
             }
 
             sio.on("room_error") { args ->
                 val data = args.firstOrNull() as? JSONObject ?: return@on
-                onError(data.optString("message", "Không thể vào phòng."))
+                val err = data.optString("message", "Không thể vào phòng.")
+                log("[SIG] room_error: $err")
+                onError(err)
             }
 
             sio.on("match_found") { args ->
@@ -159,6 +197,7 @@ class PureP2PManager(
                 hadMatch = true
                 hasConnectedOnce = false
                 restartAttempts = 0
+                log("[SIG] match_found: room=$roomCode, color=$color, opp=$opponent, initiator=$isInitiator")
                 onMatchFound(roomCode, color, opponent)
                 setupWebRTC(isInitiator, isRestart = false)
             }
@@ -314,6 +353,9 @@ class PureP2PManager(
 
         val pc = factory?.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
             override fun onIceCandidate(candidate: IceCandidate) {
+                val p = candidate.sdp.split(" ")
+                val summary = if (p.size >= 8) "${p[7]} ${p[4]}:${p[5]} (${p[2]})" else candidate.sdp
+                log("[ICE] Local candidate: $summary")
                 val payload = JSONObject()
                     .put("candidate", candidate.sdp)
                     .put("sdpMid", candidate.sdpMid)
@@ -326,18 +368,21 @@ class PureP2PManager(
             }
 
             override fun onDataChannel(dc: DataChannel) {
+                log("[RTC] onDataChannel: label=${dc.label()}, state=${dc.state()}")
                 attachDataChannel(dc, isRestart)
             }
 
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                log("[RTC] iceConnectionState -> $state")
                 val curPc = peerConnection ?: return
                 if (state == PeerConnection.IceConnectionState.FAILED) {
                     if (hasConnectedOnce) {
                         scheduleIceRestart(curPc)
                     } else {
+                        log("[RTC] FAILED before first connect (4G CGNAT / Symmetric NAT / UDP blocked)")
                         onError(
                             "Kết nối P2P trực tiếp thất bại (mạng 4G CGNAT hoặc Firewall chặn UDP).\n" +
-                                "Hãy thử kết nối cả 2 máy qua Wi-Fi."
+                                "Bấm nút Log ở góc trên để xem chi tiết."
                         )
                     }
                 } else if (state == PeerConnection.IceConnectionState.DISCONNECTED && hasConnectedOnce) {
@@ -345,12 +390,16 @@ class PureP2PManager(
                 }
             }
 
-            override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
+            override fun onSignalingChange(state: PeerConnection.SignalingState?) {
+                log("[RTC] signalingState -> $state")
+            }
             override fun onIceConnectionReceivingChange(p0: Boolean) {}
             override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
+                log("[RTC] iceGatheringState -> $state")
                 if (state == PeerConnection.IceGatheringState.COMPLETE) {
                     synchronized(this@PureP2PManager) {
                         if (sdpSentForCurrentPc) {
+                            log("[SIG] Sent ice_done")
                             socket?.emit(
                                 "webrtc_signal",
                                 JSONObject()
@@ -395,6 +444,7 @@ class PureP2PManager(
     private fun handleWebRTCSignal(data: JSONObject) {
         val sigType = data.optString("type")
         val payload = data.optJSONObject("payload") ?: JSONObject()
+        log("[SIG] Recv webrtc_signal: $sigType")
 
         when (sigType) {
             "ice_restart_request" -> {
@@ -410,33 +460,45 @@ class PureP2PManager(
                     setupWebRTC(isInitiator = false, isRestart = isRestart)
                 }
                 val pc = peerConnection ?: return
-                val remoteSdp = SessionDescription(
-                    SessionDescription.Type.OFFER,
-                    payload.optString("sdp")
-                )
+                val sdpStr = payload.optString("sdp")
+                val remCands = summarizeSdpCands(sdpStr)
+                log("[RTC] Remote Offer candidates (${remCands.size}): $remCands")
+                val remoteSdp = SessionDescription(SessionDescription.Type.OFFER, sdpStr)
                 pc.setRemoteDescription(object : SimpleSdpObserver() {
                     override fun onSetSuccess() {
+                        log("[RTC] setRemoteDescription(OFFER) OK")
                         flushRemoteIce(pc)
                         val ansType = if (isRestart) "ice_restart_answer" else "answer"
                         pc.createAnswer(object : SimpleSdpObserver() {
                             override fun onCreateSuccess(answer: SessionDescription) {
                                 pc.setLocalDescription(SimpleSdpObserver(), answer)
+                                log("[SIG] Sent $ansType")
                                 emitSdpAndFlushIce(ansType, answer)
                             }
+                            override fun onCreateFailure(err: String?) {
+                                log("[ERR] createAnswer failed: $err")
+                            }
                         }, MediaConstraints())
+                    }
+                    override fun onSetFailure(err: String?) {
+                        log("[ERR] setRemoteDescription(OFFER) failed: $err")
                     }
                 }, remoteSdp)
             }
 
             "answer", "ice_restart_answer" -> {
                 val pc = peerConnection ?: return
-                val remoteSdp = SessionDescription(
-                    SessionDescription.Type.ANSWER,
-                    payload.optString("sdp")
-                )
+                val sdpStr = payload.optString("sdp")
+                val remCands = summarizeSdpCands(sdpStr)
+                log("[RTC] Remote Answer candidates (${remCands.size}): $remCands")
+                val remoteSdp = SessionDescription(SessionDescription.Type.ANSWER, sdpStr)
                 pc.setRemoteDescription(object : SimpleSdpObserver() {
                     override fun onSetSuccess() {
+                        log("[RTC] setRemoteDescription(ANSWER) OK")
                         flushRemoteIce(pc)
+                    }
+                    override fun onSetFailure(err: String?) {
+                        log("[ERR] setRemoteDescription(ANSWER) failed: $err")
                     }
                 }, remoteSdp)
             }
@@ -448,6 +510,7 @@ class PureP2PManager(
                         addRemoteIceNow(pc, payload)
                     } else {
                         pendingRemoteIce.add(payload)
+                        log("[ICE] Queued early remote ICE (pending=${pendingRemoteIce.size})")
                     }
                 }
             }
@@ -473,6 +536,7 @@ class PureP2PManager(
             override fun onBufferedAmountChange(previousAmount: Long) {}
 
             override fun onStateChange() {
+                log("[DC] DataChannel state -> ${dc.state()}")
                 if (dc.state() == DataChannel.State.OPEN) {
                     if (!isP2POpen) {
                         isP2POpen = true

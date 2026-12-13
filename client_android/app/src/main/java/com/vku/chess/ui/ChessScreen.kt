@@ -34,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -67,9 +69,10 @@ fun ChessScreen(vm: ChessViewModel = viewModel()) {
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 NavTabBtn("Chơi cờ", state.currentTab == 0) { vm.selectTab(0) }
                 NavTabBtn("Hồ sơ", state.currentTab == 1) { vm.selectTab(1) }
+                NavTabBtn("Log", state.showLogDialog) { vm.openLogDialog() }
                 NavTabBtn(
                     text = if (state.userProfile != null) state.userProfile!!.username else "Đăng nhập",
                     selected = false,
@@ -99,6 +102,47 @@ fun ChessScreen(vm: ChessViewModel = viewModel()) {
             errorText = state.authError,
             onDismiss = vm::closeAuthDialog,
             onSubmit = vm::loginOrRegister
+        )
+    }
+
+    if (state.showLogDialog) {
+        val clipboard = LocalClipboardManager.current
+        val logText = if (state.p2pLogs.isEmpty()) "Chưa có log kết nối P2P." else state.p2pLogs.joinToString("\n")
+        AlertDialog(
+            onDismissRequest = vm::closeLogDialog,
+            containerColor = ChessColors.BgPanel,
+            title = { Text("Log kết nối P2P", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                        .background(ChessColors.BgItem, RoundedCornerShape(6.dp))
+                        .padding(8.dp)
+                ) {
+                    if (state.p2pLogs.isEmpty()) {
+                        item {
+                            Text("Chưa có log kết nối P2P.", color = ChessColors.TextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    } else {
+                        items(state.p2pLogs) { line ->
+                            Text(line, color = ChessColors.AccentGreen, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { clipboard.setText(AnnotatedString(logText)) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ChessColors.AccentGreen)
+                ) { Text("Sao chép", color = ChessColors.TextPrimary) }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = vm::clearLogs) { Text("Xóa", color = ChessColors.TextMuted) }
+                    TextButton(onClick = vm::closeLogDialog) { Text("Đóng", color = ChessColors.TextMuted) }
+                }
+            }
         )
     }
 

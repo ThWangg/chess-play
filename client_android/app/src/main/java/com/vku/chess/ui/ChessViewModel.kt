@@ -52,6 +52,8 @@ data class ChessUiState(
     val modeBadge: String = "Người vs Máy | Trung bình (Elo ~1200)",
     val moveRows: List<MoveRow> = emptyList(),
     val chatMessages: List<Pair<String, String>> = emptyList(),
+    val p2pLogs: List<String> = emptyList(),
+    val showLogDialog: Boolean = false,
     val gameOverMessage: String? = null,
     val isGameOver: Boolean = false,
     val isAiThinking: Boolean = false,
@@ -226,6 +228,14 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch(Dispatchers.Main) {
                 _uiState.update { it.copy(statusText = msg) }
             }
+        },
+        onLog = { line ->
+            viewModelScope.launch(Dispatchers.Main) {
+                _uiState.update { st ->
+                    val next = (st.p2pLogs + line).takeLast(300)
+                    st.copy(p2pLogs = next)
+                }
+            }
         }
     )
 
@@ -240,6 +250,9 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openMenu() = _uiState.update { it.copy(showMenu = true) }
     fun closeMenu() = _uiState.update { it.copy(showMenu = false) }
+    fun openLogDialog() = _uiState.update { it.copy(showLogDialog = true) }
+    fun closeLogDialog() = _uiState.update { it.copy(showLogDialog = false) }
+    fun clearLogs() = _uiState.update { it.copy(p2pLogs = emptyList()) }
     fun openAuthDialog() = _uiState.update { it.copy(showAuthDialog = true, authError = "") }
     fun closeAuthDialog() = _uiState.update { it.copy(showAuthDialog = false, authError = "") }
     fun dismissGameOver() = _uiState.update { it.copy(gameOverMessage = null) }

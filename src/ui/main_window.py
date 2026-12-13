@@ -10,10 +10,12 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QStackedWidget,
     QStatusBar,
@@ -47,6 +49,9 @@ class MainWindow(QMainWindow):
 
         self._server_url: str = DEFAULT_SERVER_URL
         self._user_profile: dict | None = None
+        self._p2p_logs: list[str] = []
+        self._log_dialog: QDialog | None = None
+        self._log_text_view: QPlainTextEdit | None = None
 
         self._time_limit_sec: int = 0
         self._white_sec: int = 0
@@ -172,7 +177,7 @@ class MainWindow(QMainWindow):
         self.status_bar.setStyleSheet("background-color: #21201d; color: #bababa;")
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage(
-            "Kéo-thả hoặc chạm để đi quân | Phím tắt: Ctrl+Z = Hoàn tác, F = Lật bàn, N = Ván mới"
+            "Kéo-thả hoặc chạm để đi quân | Phím tắt: Ctrl+Z = Hoàn tác, F = Lật bàn, N = Ván mới, Ctrl+L = Xem Log P2P"
         )
 
         # Signals
@@ -196,6 +201,72 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+Z"), self).activated.connect(self._undo)
         QShortcut(QKeySequence("F"), self).activated.connect(self._flip_board)
         QShortcut(QKeySequence("N"), self).activated.connect(self._show_game_menu)
+        QShortcut(QKeySequence("Ctrl+L"), self).activated.connect(self._toggle_p2p_log)
+
+    def _append_p2p_log(self, line: str) -> None:
+        self._p2p_logs.append(line)
+        if len(self._p2p_logs) > 400:
+            self._p2p_logs = self._p2p_logs[-400:]
+        if self._log_text_view is not None:
+            self._log_text_view.appendPlainText(line)
+
+    def _toggle_p2p_log(self) -> None:
+        if self._log_dialog is None:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Log kết nối P2P (Ctrl+L)")
+            dlg.resize(680, 420)
+            dlg.setStyleSheet("background-color: #21201d; color: #e6e6e6;")
+            lay = QVBoxLayout(dlg)
+            lay.setContentsMargins(12, 12, 12, 12)
+            lay.setSpacing(8)
+
+            view = QPlainTextEdit()
+            view.setReadOnly(True)
+            view.setFont(QFont("Consolas", 10))
+            view.setStyleSheet(
+                "background-color: #161512; color: #81b64c; border: 1px solid #3c3a37; border-radius: 6px; padding: 6px;"
+            )
+            lay.addWidget(view, stretch=1)
+
+            btn_row = QHBoxLayout()
+            btn_copy = QPushButton("Sao chép Log")
+            btn_copy.setStyleSheet(
+                "background-color: #81b64c; color: #ffffff; font-weight: bold; border-radius: 5px; padding: 6px 14px;"
+            )
+            btn_copy.clicked.connect(lambda: QApplication.clipboard().setText("\n".join(self._p2p_logs)))
+            btn_row.addWidget(btn_copy)
+
+            btn_clear = QPushButton("Xóa Log")
+            btn_clear.setStyleSheet(
+                "background-color: #3c3a37; color: #ffffff; font-weight: bold; border-radius: 5px; padding: 6px 14px;"
+            )
+            btn_clear.clicked.connect(self._clear_p2p_logs)
+            btn_row.addWidget(btn_clear)
+
+            btn_row.addStretch()
+            btn_close = QPushButton("Đóng")
+            btn_close.setStyleSheet(
+                "background-color: #3c3a37; color: #ffffff; border-radius: 5px; padding: 6px 14px;"
+            )
+            btn_close.clicked.connect(dlg.hide)
+            btn_row.addWidget(btn_close)
+            lay.addLayout(btn_row)
+
+            self._log_dialog = dlg
+            self._log_text_view = view
+
+        if self._log_dialog.isVisible():
+            self._log_dialog.hide()
+        else:
+            assert self._log_text_view is not None
+            self._log_text_view.setPlainText("\n".join(self._p2p_logs) or "Chưa có log kết nối P2P.")
+            self._log_dialog.show()
+            self._log_dialog.raise_()
+
+    def _clear_p2p_logs(self) -> None:
+        self._p2p_logs.clear()
+        if self._log_text_view is not None:
+            self._log_text_view.clear()
 
     def _switch_page(self, idx: int) -> None:
         self._stack.setCurrentIndex(idx)
@@ -420,6 +491,7 @@ class MainWindow(QMainWindow):
         self._net_worker.opponent_left.connect(self._on_online_opponent_left)
         self._net_worker.transport_changed.connect(self._on_online_transport_changed)
         self._net_worker.error_occurred.connect(self._on_online_error)
+        self._net_worker.log_event.connect(self._append_p2p_log)
         self._net_worker.start()
 
     def _on_online_room_created(self, room_code: str) -> None:
