@@ -56,7 +56,7 @@ class ProfileView(QWidget):
         top.addWidget(btn_back)
         root.addLayout(top)
 
-        self._stats_label = QLabel("Chế độ Khách (chưa đăng nhập). Hiển thị lịch sử cục bộ.")
+        self._stats_label = QLabel("Chế độ Khách. Hiển thị lịch sử cục bộ.")
         self._stats_label.setFont(QFont("Arial", 11))
         self._stats_label.setStyleSheet(
             "background-color: #262421; color: #e0e0e0; border-radius: 8px; padding: 12px;"
@@ -110,7 +110,7 @@ class ProfileView(QWidget):
                 )
                 games = load_local_games()
         else:
-            self._stats_label.setText("Chế độ Khách (chưa đăng nhập). Hiển thị lịch sử ván đấu cục bộ trên máy.")
+            self._stats_label.setText("Chế độ Khách. Hiển thị lịch sử ván đấu cục bộ trên máy.")
             games = load_local_games()
 
         self._table.setRowCount(0)

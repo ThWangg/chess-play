@@ -64,7 +64,7 @@ fun ChessScreen(vm: ChessViewModel = viewModel()) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "CHESS VKU",
+                text = "CỜ VUA",
                 color = ChessColors.AccentGreen,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
@@ -199,7 +199,7 @@ fun ChessScreen(vm: ChessViewModel = viewModel()) {
                     colors = ButtonDefaults.buttonColors(containerColor = ChessColors.AccentGreen)
                 ) {
                     Text(
-                        text = if (isOnline) "Tái đấu" else "Chơi lại (Bàn mới)",
+                        text = if (isOnline) "Tái đấu" else "Chơi lại",
                         color = ChessColors.TextPrimary,
                         fontWeight = FontWeight.Bold
                     )
@@ -314,15 +314,14 @@ private fun PlayTab(state: ChessUiState, vm: ChessViewModel) {
             ActionBtn("Ván mới", ChessColors.AccentGreen, Modifier.weight(1f)) { vm.openMenu() }
             ActionBtn("Lật bàn", ChessColors.ButtonNormal, Modifier.weight(1f)) { vm.flipBoard() }
             ActionBtn(
-                text = "Hoàn tác",
-                bg = ChessColors.ButtonNormal,
-                modifier = Modifier.weight(1f),
-                enabled = !isOnline && !state.isAiThinking && !state.isGameOver
-            ) { vm.undoMove() }
+                text = if (state.isGameOver) "Chơi lại" else "Đầu hàng",
+                bg = if (state.isGameOver) ChessColors.AccentGreen else ChessColors.Danger,
+                modifier = Modifier.weight(1f)
+            ) { vm.resign() }
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (isOnline) {
+        if (isOnline) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ActionBtn("Cầu hòa", ChessColors.ButtonNormal, Modifier.weight(1f), !state.isGameOver) {
                     vm.offerDraw()
                 }
@@ -330,11 +329,6 @@ private fun PlayTab(state: ChessUiState, vm: ChessViewModel) {
                     vm.triggerIceRestart()
                 }
             }
-            ActionBtn(
-                text = if (state.isGameOver) "Chơi lại" else "Đầu hàng",
-                bg = if (state.isGameOver) ChessColors.AccentGreen else ChessColors.Danger,
-                modifier = Modifier.weight(1f)
-            ) { vm.resign() }
         }
 
         if (isOnline) {
@@ -361,7 +355,7 @@ private fun P2PChatStrip(
     ) {
         val latest = messages.takeLast(2)
         if (latest.isEmpty()) {
-            Text("Chat P2P (DataChannel): Chưa có tin nhắn", color = ChessColors.TextMuted, fontSize = 11.sp)
+            Text("Chat P2P: Chưa có tin nhắn", color = ChessColors.TextMuted, fontSize = 11.sp)
         } else {
             latest.forEach { (sender, text) ->
                 Text(
@@ -410,12 +404,11 @@ private fun PlayerBarRow(bar: PlayerBarState) {
             .fillMaxWidth()
             .background(ChessColors.BgPanel, RoundedCornerShape(6.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val label = if (bar.elo != null) "${bar.name} (${bar.elo})" else bar.name
         Text(
-            text = label,
+            text = bar.name,
             color = ChessColors.TextPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
@@ -428,8 +421,21 @@ private fun PlayerBarRow(bar: PlayerBarState) {
                 text = bar.capturedSummary,
                 color = ChessColors.TextMuted,
                 fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        // Box rieng cho Elo (giong box timer)
+        Box(
+            modifier = Modifier
+                .background(ChessColors.BgItem, RoundedCornerShape(4.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = if (bar.elo != null) "Elo ${bar.elo}" else "Elo --",
+                color = ChessColors.AccentGreen,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
             )
         }
         val clkTxt = if (bar.secondsLeft == null) "--:--" else {
@@ -481,7 +487,7 @@ private fun ProfileTab(state: ChessUiState, vm: ChessViewModel) {
                     ActionBtn("Đăng xuất", ChessColors.Danger, Modifier.weight(1f)) { vm.logout() }
                 }
             } else {
-                Text("Chế độ Khách (chưa đăng nhập)", color = ChessColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("Chế độ Khách", color = ChessColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text("Đăng nhập hoặc đăng ký để lưu điểm Elo và lịch sử đấu trực tuyến.", color = ChessColors.TextMuted, fontSize = 12.sp)
                 ActionBtn("Đăng nhập / Đăng ký", ChessColors.AccentGreen, Modifier.fillMaxWidth()) { vm.openAuthDialog() }
             }
@@ -534,7 +540,7 @@ private fun AuthDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = ChessColors.BgPanel,
-        title = { Text("Tài khoản - Chess VKU", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold) },
+        title = { Text("Tài khoản - Cờ vua", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("Tên đăng nhập") }, singleLine = true, colors = inputColors)

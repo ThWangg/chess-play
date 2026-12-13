@@ -208,10 +208,10 @@ class PureP2PManager(
             }
 
             sio.on("opponent_left") { args ->
-                if (!isP2POpen) {
-                    val data = args.firstOrNull() as? JSONObject
-                    onOpponentLeft(data?.optString("reason", "Đối thủ đã thoát.") ?: "Đối thủ đã thoát.")
-                }
+                val data = args.firstOrNull() as? JSONObject
+                val reason = data?.optString("reason", "Đối thủ đã thoát khỏi phòng.") ?: "Đối thủ đã thoát khỏi phòng."
+                log("[SIG] opponent_left: $reason")
+                onOpponentLeft(reason)
             }
 
             sio.connect()
@@ -548,8 +548,12 @@ class PureP2PManager(
                         if (isRestart) sendSyncRequest()
                     }
                 } else if (dc.state() == DataChannel.State.CLOSED) {
+                    val wasOpen = isP2POpen
                     isP2POpen = false
                     pingTimer?.cancel()
+                    if (wasOpen && !restarting) {
+                        onOpponentLeft("Đối thủ đã thoát khỏi phòng.")
+                    }
                 }
             }
 
@@ -582,6 +586,11 @@ class PureP2PManager(
                             onSyncStateReceived(moves, msg.optString("fen", ""), msg.optInt("seq", 0))
                         }
                         "resign" -> onOpponentResigned()
+                        "leave" -> {
+                            isP2POpen = false
+                            log("[DC] Recv leave from opponent")
+                            onOpponentLeft("Đối thủ đã thoát khỏi phòng.")
+                        }
                         "draw_offer" -> onDrawOffered()
                         "draw_accept" -> onDrawAccepted()
                         "draw_decline" -> onDrawDeclined()
@@ -654,6 +663,12 @@ class PureP2PManager(
     fun sendRematchAccept() = sendRawJson(JSONObject().put("type", "rematch_accept"))
 
     fun disconnect() {
+        if (isP2POpen) {
+            try {
+                sendRawJson(JSONObject().put("type", "leave"), quiet = true)
+            } catch (_: Exception) {
+            }
+        }
         isP2POpen = false
         hasConnectedOnce = false
         hadMatch = false

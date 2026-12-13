@@ -21,11 +21,19 @@ class AiLevel:
     EXPERT    = 5   # Iterative Deepening + NegaScout, time-limited
 
     LABELS: dict[int, str] = {
-        1: "Mới bắt đầu (Elo ~400)",
-        2: "Dễ (Elo ~800)",
-        3: "Trung bình (Elo ~1200)",
-        4: "Khó (Elo ~1600)",
-        5: "Chuyên gia (Elo ~2000)",
+        1: "Mới bắt đầu",
+        2: "Dễ",
+        3: "Trung bình",
+        4: "Khó",
+        5: "Chuyên gia",
+    }
+
+    ELO: dict[int, int] = {
+        1: 400,
+        2: 800,
+        3: 1200,
+        4: 1600,
+        5: 2000,
     }
 
     # Độ sâu tìm kiếm tương ứng (dùng cho alpha-beta thuần)

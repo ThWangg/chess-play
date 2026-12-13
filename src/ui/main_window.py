@@ -40,7 +40,7 @@ from .profile_view import ProfileView
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Chess - VKU")
+        self.setWindowTitle("Cờ vua")
         self.setMinimumSize(940, 620)
 
         self._state = GameState()
@@ -85,7 +85,7 @@ class MainWindow(QMainWindow):
         sb_lay.setContentsMargins(12, 16, 12, 16)
         sb_lay.setSpacing(8)
 
-        brand = QLabel("CHESS VKU")
+        brand = QLabel("CỜ VUA")
         brand.setFont(QFont("Arial", 15, QFont.Bold))
         brand.setStyleSheet("color: #81b64c; padding-bottom: 6px;")
         brand.setAlignment(Qt.AlignCenter)
@@ -121,7 +121,7 @@ class MainWindow(QMainWindow):
 
         sb_lay.addStretch()
 
-        self._acc_label = QLabel("Khách (Guest)")
+        self._acc_label = QLabel("Khách")
         self._acc_label.setFont(QFont("Arial", 11, QFont.Bold))
         self._acc_label.setStyleSheet(
             "color: #ffffff; background-color: #262421; padding: 8px; border-radius: 6px;"
@@ -177,14 +177,13 @@ class MainWindow(QMainWindow):
         self.status_bar.setStyleSheet("background-color: #21201d; color: #bababa;")
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage(
-            "Kéo-thả hoặc chạm để đi quân | Phím tắt: Ctrl+Z = Hoàn tác, F = Lật bàn, N = Ván mới, Ctrl+L = Xem Log P2P"
+            "Kéo-thả hoặc chạm để đi quân | Phím tắt: F = Lật bàn, N = Ván mới, Ctrl+L = Xem Log P2P"
         )
 
         # Signals
         self.board_widget.move_made.connect(self._on_human_move)
         self.info_panel.new_game_clicked.connect(self._show_game_menu)
         self.info_panel.flip_clicked.connect(self._flip_board)
-        self.info_panel.undo_clicked.connect(self._undo)
         self.info_panel.draw_clicked.connect(self._offer_draw)
         self.info_panel.resign_clicked.connect(self._resign)
         self.info_panel.copy_room_clicked.connect(self._copy_room_code)
@@ -198,7 +197,6 @@ class MainWindow(QMainWindow):
         self._refresh_bars_and_status()
 
     def _setup_shortcuts(self) -> None:
-        QShortcut(QKeySequence("Ctrl+Z"), self).activated.connect(self._undo)
         QShortcut(QKeySequence("F"), self).activated.connect(self._flip_board)
         QShortcut(QKeySequence("N"), self).activated.connect(self._show_game_menu)
         QShortcut(QKeySequence("Ctrl+L"), self).activated.connect(self._toggle_p2p_log)
@@ -213,7 +211,7 @@ class MainWindow(QMainWindow):
     def _toggle_p2p_log(self) -> None:
         if self._log_dialog is None:
             dlg = QDialog(self)
-            dlg.setWindowTitle("Log kết nối P2P (Ctrl+L)")
+            dlg.setWindowTitle("Log kết nối P2P")
             dlg.resize(680, 420)
             dlg.setStyleSheet("background-color: #21201d; color: #e6e6e6;")
             lay = QVBoxLayout(dlg)
@@ -284,7 +282,7 @@ class MainWindow(QMainWindow):
     def _on_auth_clicked(self) -> None:
         if self._user_profile is not None:
             self._user_profile = None
-            self._acc_label.setText("Khách (Guest)")
+            self._acc_label.setText("Khách")
             self._btn_auth.setText("Đăng nhập / Đăng ký")
             self._refresh_bars_and_status()
             return
@@ -396,16 +394,17 @@ class MainWindow(QMainWindow):
 
     def _get_player_names(self) -> tuple[str, int | None, str, int | None]:
         my_name = self._user_profile["username"] if self._user_profile else "Bạn"
-        my_elo = self._user_profile["elo"] if self._user_profile else None
+        my_elo = self._user_profile["elo"] if self._user_profile else 1200
         if self._state.is_pve:
             lvl_name = AiLevel.LABELS.get(self._state.ai_level, "Máy")
+            bot_elo = AiLevel.ELO.get(self._state.ai_level, 1200)
             if self._state.human_color == chess.WHITE:
-                return my_name, my_elo, f"Bot ({lvl_name})", None
-            return f"Bot ({lvl_name})", None, my_name, my_elo
+                return my_name, my_elo, f"Máy - {lvl_name}", bot_elo
+            return f"Máy - {lvl_name}", bot_elo, my_name, my_elo
         opp = self._state.opponent_name or "Đối thủ"
         if self._state.online_color == chess.WHITE:
-            return my_name, my_elo, opp, None
-        return opp, None, my_name, my_elo
+            return my_name, my_elo, opp, 1200
+        return opp, 1200, my_name, my_elo
 
     def _refresh_bars_and_status(self) -> None:
         board = self.board_widget.board
@@ -695,13 +694,18 @@ class MainWindow(QMainWindow):
         )
 
     def _on_online_opponent_left(self, reason: str) -> None:
-        if not self._state.is_online:
+        if not self._state.is_online or self._state.is_game_over:
             return
         self._clock_timer.stop()
         self.board_widget.setEnabled(False)
         self._state.is_game_over = True
-        self.info_panel.set_ai_status(reason)
-        self._present_end_dialog("Ngắt kết nối", reason)
+        winner = "white" if self._state.online_color == chess.WHITE else "black"
+        self.info_panel.set_ai_status("Đối thủ đã thoát - Bạn thắng")
+        self._record_finished_game(winner, "Opponent Left")
+        self._present_end_dialog(
+            "Chiến thắng!",
+            f"{reason}\nBạn tự động giành chiến thắng.",
+        )
 
     def _on_online_error(self, message: str) -> None:
         self._cancel_worker()
@@ -718,7 +722,6 @@ class MainWindow(QMainWindow):
     def _trigger_ai(self) -> None:
         self._cancel_worker()
         self.board_widget.setEnabled(False)
-        self.info_panel.set_board_locked(True)
 
         self._worker = AIWorker(
             board=self.board_widget.board,
@@ -746,7 +749,6 @@ class MainWindow(QMainWindow):
 
     def _on_ai_done(self) -> None:
         self.board_widget.setEnabled(True)
-        self.info_panel.set_board_locked(False)
         self._worker = None
 
     def _cancel_worker(self) -> None:
@@ -761,27 +763,7 @@ class MainWindow(QMainWindow):
                 self._net_worker.wait(800)
             self._net_worker = None
 
-    # ── Undo / Draw / Resign / Game Over ─────────────────────────────────────
-    def _undo(self) -> None:
-        if self._state.is_online or self._state.is_game_over:
-            return
-        if self._state.is_pve and self._worker and self._worker.isRunning():
-            return
-
-        board = self.board_widget.board
-        for _ in range(2):
-            if not board.move_stack:
-                break
-            board.pop()
-            self.info_panel.pop_last_move()
-
-        self.board_widget._selected = None
-        self.board_widget._legal_dsts = set()
-        self.board_widget._last_move = board.peek() if board.move_stack else None
-        self.board_widget.update()
-        self._refresh_bars_and_status()
-        self.info_panel.set_ai_status("Máy sẵn sàng")
-
+    # ── Draw / Resign / Game Over ─────────────────────────────────────────────
     def _offer_draw(self) -> None:
         if self._state.is_game_over or not self._state.is_online or not self._net_worker:
             return
@@ -819,7 +801,7 @@ class MainWindow(QMainWindow):
             self._worker.wait(500)
         self._worker = None
         winner = "black" if self._state.human_color == chess.WHITE else "white"
-        opp_side = "Đen (Máy)" if winner == "black" else "Trắng (Máy)"
+        opp_side = "Đen" if winner == "black" else "Trắng"
         self._record_finished_game(winner, "Resign")
         self._present_end_dialog("Đầu hàng", f"Bạn đã đầu hàng. {opp_side} thắng.")
 
@@ -835,13 +817,13 @@ class MainWindow(QMainWindow):
             term = outcome.termination.name.replace("_", " ").title()
             if outcome.winner is chess.WHITE:
                 winner = "white"
-                msg = f"Trắng thắng! ({term})"
+                msg = f"Trắng thắng - {term}"
             elif outcome.winner is chess.BLACK:
                 winner = "black"
-                msg = f"Đen thắng! ({term})"
+                msg = f"Đen thắng - {term}"
             else:
                 winner = "draw"
-                msg = f"Hòa cờ! ({term})"
+                msg = f"Hòa cờ - {term}"
         else:
             term = "Finished"
             winner = "draw"
@@ -854,7 +836,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle(title)
         box.setText(message)
-        replay_label = "Đề nghị tái đấu" if self._state.is_online else "Chơi lại (Bàn mới)"
+        replay_label = "Đề nghị tái đấu" if self._state.is_online else "Chơi lại"
         btn_replay = box.addButton(replay_label, QMessageBox.AcceptRole)
         btn_menu = box.addButton("Chọn chế độ khác", QMessageBox.ActionRole)
         box.addButton("Đóng", QMessageBox.RejectRole)

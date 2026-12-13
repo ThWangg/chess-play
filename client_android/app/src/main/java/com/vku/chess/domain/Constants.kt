@@ -16,12 +16,20 @@ object AiLevel {
     const val EXPERT = 5
 
     val LABELS = listOf(
-        BEGINNER to "Mới bắt đầu (Elo ~400)",
-        EASY to "Dễ (Elo ~800)",
-        MEDIUM to "Trung bình (Elo ~1200)",
-        HARD to "Khó (Elo ~1600)",
-        EXPERT to "Chuyên gia (Elo ~2000)"
+        BEGINNER to "Mới bắt đầu",
+        EASY to "Dễ",
+        MEDIUM to "Trung bình",
+        HARD to "Khó",
+        EXPERT to "Chuyên gia"
     )
+
+    fun eloFor(level: Int): Int = when (level) {
+        BEGINNER -> 400
+        EASY -> 800
+        MEDIUM -> 1200
+        HARD -> 1600
+        else -> 2000
+    }
 
     fun depthFor(level: Int): Int = when (level) {
         BEGINNER -> 1
@@ -35,9 +43,9 @@ object AiLevel {
 object TimeControl {
     val OPTIONS = listOf(
         0 to "Không giới hạn",
-        600 to "10 phút (Rapid)",
-        300 to "5 phút (Blitz)",
-        180 to "3 phút (Blitz)"
+        600 to "10 phút",
+        300 to "5 phút",
+        180 to "3 phút"
     )
 }
 

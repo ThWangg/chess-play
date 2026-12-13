@@ -94,9 +94,9 @@ class GameMenuDialog(QDialog):
         mode_label.setFont(QFont("Arial", 11, QFont.Bold))
         root.addWidget(mode_label)
 
-        self._rb_match = QRadioButton("Người vs Người (Tìm trận tự động)")
+        self._rb_match = QRadioButton("Người vs Người")
         self._rb_pve   = QRadioButton("Người vs Máy")
-        self._rb_room  = QRadioButton("Tự tạo bàn đấu (Chơi với bạn bè)")
+        self._rb_room  = QRadioButton("Tự tạo bàn đấu")
         self._rb_match.setChecked(True)
 
         self._mode_group = QButtonGroup(self)
@@ -113,9 +113,9 @@ class GameMenuDialog(QDialog):
         root.addWidget(t_lbl)
         self._time_combo = QComboBox()
         self._time_combo.addItem("Không giới hạn", userData=0)
-        self._time_combo.addItem("10 phút (Rapid)", userData=600)
-        self._time_combo.addItem("5 phút (Blitz)", userData=300)
-        self._time_combo.addItem("3 phút (Blitz)", userData=180)
+        self._time_combo.addItem("10 phút", userData=600)
+        self._time_combo.addItem("5 phút", userData=300)
+        self._time_combo.addItem("3 phút", userData=180)
         self._time_combo.setCurrentIndex(1)
         root.addWidget(self._time_combo)
 
@@ -153,7 +153,7 @@ class GameMenuDialog(QDialog):
         ai_layout.addWidget(color_label)
 
         color_row = QHBoxLayout()
-        self._rb_white = QRadioButton("Trắng (đi trước)")
+        self._rb_white = QRadioButton("Trắng")
         self._rb_black = QRadioButton("Đen")
         self._rb_white.setChecked(True)
         self._color_group = QButtonGroup(self)
@@ -174,8 +174,8 @@ class GameMenuDialog(QDialog):
         act_lbl.setFont(QFont("Arial", 10, QFont.Bold))
         r_layout.addWidget(act_lbl)
 
-        self._rb_create = QRadioButton("Tạo phòng mới (lấy mã 6 ký tự gửi bạn bè)")
-        self._rb_join = QRadioButton("Nhập mã phòng của bạn bè")
+        self._rb_create = QRadioButton("Tạo phòng mới")
+        self._rb_join = QRadioButton("Nhập mã phòng")
         self._rb_create.setChecked(True)
         self._room_act_group = QButtonGroup(self)
         self._room_act_group.addButton(self._rb_create)
@@ -184,7 +184,7 @@ class GameMenuDialog(QDialog):
         r_layout.addWidget(self._rb_join)
 
         self._room_code_input = QLineEdit()
-        self._room_code_input.setPlaceholderText("Nhập mã phòng (VD: A1B2C3)...")
+        self._room_code_input.setPlaceholderText("Nhập mã phòng 6 ký tự...")
         self._room_code_input.setMaxLength(8)
         self._room_code_input.setVisible(False)
         r_layout.addWidget(self._room_code_input)

@@ -132,7 +132,16 @@ class NetworkWorker(QThread):
 
     def stop(self) -> None:
         if self._loop and self._loop.is_running() and self._stop_event:
-            self._loop.call_soon_threadsafe(self._stop_event.set)
+            self._loop.call_soon_threadsafe(self._notify_leave_and_stop)
+
+    def _notify_leave_and_stop(self) -> None:
+        if self._p2p_ready and self._dc and self._dc.readyState == "open":
+            try:
+                self._dc.send(json.dumps({"type": "leave"}))
+            except Exception:
+                pass
+        if self._stop_event:
+            self._stop_event.set()
 
     # ── Thread Entry ──────────────────────────────────────────────────────────
     def run(self) -> None:
@@ -222,8 +231,9 @@ class NetworkWorker(QThread):
 
         @sio.on("opponent_left")
         async def on_opponent_left(data: dict) -> None:
-            if not self._p2p_ready:
-                self.opponent_left.emit(data.get("reason", "Đối thủ đã thoát."))
+            reason = data.get("reason", "Đối thủ đã thoát khỏi phòng.")
+            self._log(f"[SIG] opponent_left: {reason}")
+            self.opponent_left.emit(reason)
 
         try:
             await sio.connect(
@@ -289,10 +299,13 @@ class NetworkWorker(QThread):
 
         @dc.on("close")
         def on_close() -> None:
+            was_ready = self._p2p_ready
             self._p2p_ready = False
             self._log("[DC] DataChannel CLOSED")
             if not self._stop_event.is_set() and not self._restarting:
-                self.transport_changed.emit("Kênh P2P tạm gián đoạn")
+                self.transport_changed.emit("Kênh P2P đã đóng")
+                if was_ready:
+                    self.opponent_left.emit("Đối thủ đã thoát khỏi phòng.")
 
         @dc.on("message")
         def on_message(msg: str) -> None:
@@ -322,6 +335,10 @@ class NetworkWorker(QThread):
                     )
                 elif mtype == "resign":
                     self.opponent_resigned.emit()
+                elif mtype == "leave":
+                    self._p2p_ready = False
+                    self._log("[DC] Recv leave from opponent")
+                    self.opponent_left.emit("Đối thủ đã thoát khỏi phòng.")
                 elif mtype == "draw_offer":
                     self.draw_offered.emit()
                 elif mtype == "draw_accept":

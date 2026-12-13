@@ -263,60 +263,48 @@ class BoardWidget(QWidget):
             file_ = chess.square_file(sq)
             rank_ = chess.square_rank(sq)
 
-            # 1. Nền ô (sáng / tối)
             is_light = (file_ + rank_) % 2 == 1
             painter.fillRect(rect, CLR_LIGHT if is_light else CLR_DARK)
 
-            # 2. Dấu vết di chuyển
             if self._last_move:
                 if sq == self._last_move.from_square:
                     painter.fillRect(rect, CLR_TRACE_FROM)
                 elif sq == self._last_move.to_square:
                     painter.fillRect(rect, CLR_TRACE_TO)
 
-            # 3. Highlight ô được chọn & ô gợi ý
             if sq == self._hint_sq:
                 painter.fillRect(rect, CLR_HINT)
             if sq == self._selected:
                 painter.fillRect(rect, CLR_SELECT)
 
-            # 4. Highlight Vua bị chiếu
             if self.board.is_check():
                 king_sq = self.board.king(self.board.turn)
                 if sq == king_sq:
                     painter.fillRect(rect, CLR_CHECK)
 
-            # 5. Vẽ quân cờ (bỏ qua quân đang kéo)
             if sq != self._drag_sq or not self._dragging:
                 self._render_piece(painter, sq, rect.adjusted(3, 3, -3, -3))
 
-            # 6. Chấm / viền gợi ý nước đi hợp lệ
             if sq in self._legal_dsts:
                 piece_at_dst = self.board.piece_at(sq)
                 if piece_at_dst:
-                    # Vòng viền cho ô có quân đối thủ (có thể ăn)
                     pen = QPen(CLR_LEGAL_RNG, sz * 0.09)
                     painter.setPen(pen)
                     painter.setBrush(Qt.NoBrush)
                     painter.drawEllipse(rect.adjusted(4, 4, -4, -4))
                 else:
-                    # Chấm tròn tâm ô trống
                     painter.setPen(Qt.NoPen)
                     painter.setBrush(CLR_LEGAL_DOT)
                     r  = sz * 0.16
                     cx, cy = x + sz / 2, y + sz / 2
                     painter.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
 
-        # 7. Vẽ vết chân ô xuất phát (footprint circle)
         if self._last_move:
             self._draw_trace_footprint(painter, self._last_move.from_square)
-            # 8. Mũi tên vector chỉ hướng đi
             self._draw_move_arrow(painter, self._last_move.from_square, self._last_move.to_square)
 
-        # 9. Tọa độ a-h / 1-8 lồng trong ô rìa
         self._draw_coordinates(painter)
 
-        # 10. Quân đang kéo theo con trỏ chuột
         if self._dragging and self._drag_sq is not None:
             piece = self.board.piece_at(self._drag_sq)
             if piece:
@@ -358,25 +346,19 @@ class BoardWidget(QWidget):
         if length < 1:
             return
 
-        # Vector đơn vị
         ux, uy = dx / length, dy / length
-        # Vuông góc
         px, py = -uy, ux
 
-        # Rút ngắn điểm đầu và cuối vào trong ô 20%
+        # Rút ngắn điểm đầu và cuối vào trong ô 20% để không che tâm quân cờ
         inset = sz * 0.20
         s = QPointF(p1.x() + ux * inset, p1.y() + uy * inset)
         e = QPointF(p2.x() - ux * inset, p2.y() - uy * inset)
 
-        # Điểm bắt đầu đầu mũi tên
         arrow_base = QPointF(e.x() - ux * head_len, e.y() - uy * head_len)
 
-        # Tạo path
         path = QPainterPath()
-        # Thân mũi tên (hình chữ nhật mảnh)
         path.moveTo(s.x() + px * shaft_w / 2, s.y() + py * shaft_w / 2)
         path.lineTo(arrow_base.x() + px * shaft_w / 2, arrow_base.y() + py * shaft_w / 2)
-        # Đầu mũi tên (tam giác)
         path.lineTo(arrow_base.x() + px * head_w / 2, arrow_base.y() + py * head_w / 2)
         path.lineTo(e.x(), e.y())
         path.lineTo(arrow_base.x() - px * head_w / 2, arrow_base.y() - py * head_w / 2)

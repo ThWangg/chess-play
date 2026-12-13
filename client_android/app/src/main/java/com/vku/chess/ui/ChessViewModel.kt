@@ -49,7 +49,7 @@ data class ChessUiState(
     val lastMove: Move? = null,
     val turnText: String = "Lượt: Trắng",
     val statusText: String = "",
-    val modeBadge: String = "Người vs Máy | Trung bình (Elo ~1200)",
+    val modeBadge: String = "Người vs Máy | Trung bình",
     val moveRows: List<MoveRow> = emptyList(),
     val chatMessages: List<Pair<String, String>> = emptyList(),
     val p2pLogs: List<String> = emptyList(),
@@ -66,8 +66,8 @@ data class ChessUiState(
     val userProfile: UserProfile? = null,
     val authError: String = "",
     val profileGames: List<GameRecord> = emptyList(),
-    val topBar: PlayerBarState = PlayerBarState("Bot (Trung bình)"),
-    val bottomBar: PlayerBarState = PlayerBarState("Bạn")
+    val topBar: PlayerBarState = PlayerBarState("Máy - Trung bình", elo = 1200),
+    val bottomBar: PlayerBarState = PlayerBarState("Bạn", elo = 1200)
 )
 
 class ChessViewModel(application: Application) : AndroidViewModel(application) {
@@ -147,7 +147,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         allowedSide = onlineMySide,
-                        statusText = "Kênh P2P thuần đã sẵn sàng (WebRTC DataChannel)"
+                        statusText = "Kênh P2P đã sẵn sàng"
                     )
                 }
                 startClockIfNeeded()
@@ -219,9 +219,18 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         },
         onOpponentLeft = { reason ->
             viewModelScope.launch(Dispatchers.Main) {
-                onlineGameActive = false
-                clockJob?.cancel()
-                _uiState.update { it.copy(allowedSide = null, isGameOver = true, statusText = reason) }
+                if (onlineGameActive && !_uiState.value.isGameOver) {
+                    val winner = if (onlineMySide == Side.WHITE) "white" else "black"
+                    finishGame(
+                        winner = winner,
+                        termination = "Opponent Left",
+                        dialogMsg = "$reason\nBạn tự động giành chiến thắng."
+                    )
+                } else {
+                    onlineGameActive = false
+                    clockJob?.cancel()
+                    _uiState.update { it.copy(allowedSide = null, isGameOver = true, statusText = reason) }
+                }
             }
         },
         onError = { msg ->
@@ -580,29 +589,6 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun undoMove() {
-        if (isOnlineMode() || _uiState.value.isAiThinking || _uiState.value.isGameOver) return
-        if (moveStack.isEmpty()) return
-
-        val steps = if (moveStack.size >= 2) 2 else 1
-        repeat(steps) {
-            if (moveStack.isNotEmpty()) {
-                board.undoMove()
-                moveStack.removeAt(moveStack.lastIndex)
-                sanHistory.removeAt(sanHistory.lastIndex)
-            }
-        }
-        _uiState.update {
-            it.copy(
-                fen = board.fen,
-                lastMove = moveStack.lastOrNull(),
-                moveRows = buildMoveRows(),
-                gameOverMessage = null
-            )
-        }
-        refreshBarsAndStatus()
-    }
-
     fun offerDraw() {
         if (_uiState.value.isGameOver || !isOnlineMode() || !onlineP2PReady) return
         p2pManager.sendDrawOffer()
@@ -631,7 +617,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         }
         val winner = if (humanSide == Side.WHITE) "black" else "white"
         val winTxt = if (winner == "white") "Trắng" else "Đen"
-        finishGame(winner, "Resign", "Bạn đã đầu hàng. $winTxt (Máy) thắng.")
+        finishGame(winner, "Resign", "Bạn đã đầu hàng. $winTxt thắng.")
     }
 
     private fun checkBoardGameOver(): Boolean {
@@ -642,10 +628,10 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
             board.isMated -> {
                 val w = if (board.sideToMove == Side.BLACK) "white" else "black"
                 val txt = if (w == "white") "Trắng" else "Đen"
-                Triple(w, "Checkmate", "$txt thắng! (Chiếu bí)")
+                Triple(w, "Checkmate", "$txt thắng - Chiếu bí")
             }
-            board.isStaleMate -> Triple("draw", "Stalemate", "Hòa cờ (Stalemate)")
-            board.isInsufficientMaterial -> Triple("draw", "Insufficient Material", "Hòa cờ (Thiếu quân)")
+            board.isStaleMate -> Triple("draw", "Stalemate", "Hòa cờ - Hết nước đi")
+            board.isInsufficientMaterial -> Triple("draw", "Insufficient Material", "Hòa cờ - Thiếu quân")
             else -> Triple("draw", "Draw", "Hòa cờ")
         }
         finishGame(winner, term, msg)
@@ -672,11 +658,11 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun getPlayerNames(): Array<String> {
-        val myName = _uiState.value.userProfile?.username ?: _uiState.value.lastConfig.playerName
+        val myName = _uiState.value.userProfile?.username ?: "Bạn"
         return if (currentMode == GameMode.PVE) {
             val lvl = AiLevel.LABELS.firstOrNull { it.first == aiLevel }?.second ?: "Máy"
-            if (humanSide == Side.WHITE) arrayOf(myName, "", "Bot ($lvl)", "")
-            else arrayOf("Bot ($lvl)", "", myName, "")
+            if (humanSide == Side.WHITE) arrayOf(myName, "", "Máy - $lvl", "")
+            else arrayOf("Máy - $lvl", "", myName, "")
         } else {
             if (onlineMySide == Side.WHITE) arrayOf(myName, "", onlineOpponentName, "")
             else arrayOf(onlineOpponentName, "", myName, "")
@@ -723,14 +709,15 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshBarsAndStatus() {
         val st = _uiState.value
-        val myElo = st.userProfile?.elo
+        val myElo = st.userProfile?.elo ?: 1200
+        val oppElo = if (currentMode == GameMode.PVE) AiLevel.eloFor(aiLevel) else 1200
         val names = getPlayerNames()
         val wName = names[0]
         val bName = names[2]
         val isSelfBlack = (currentMode == GameMode.PVE && humanSide == Side.BLACK) ||
             (isOnlineMode() && onlineMySide == Side.BLACK)
-        val wElo = if (isSelfBlack) null else myElo
-        val bElo = if (isSelfBlack) myElo else null
+        val wElo = if (isSelfBlack) oppElo else myElo
+        val bElo = if (isSelfBlack) myElo else oppElo
 
         val wActive = !st.isGameOver && board.sideToMove == Side.WHITE
         val bActive = !st.isGameOver && board.sideToMove == Side.BLACK
@@ -746,12 +733,12 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 val winner = if (board.sideToMove == Side.BLACK) "Trắng" else "Đen"
                 "Chiếu bí! $winner thắng."
             }
-            board.isStaleMate -> "Hòa cờ (Stalemate)"
-            board.isInsufficientMaterial -> "Hòa cờ (Thiếu quân)"
+            board.isStaleMate -> "Hòa cờ - Hết nước đi"
+            board.isInsufficientMaterial -> "Hòa cờ - Thiếu quân"
             board.isDraw -> "Hòa cờ"
             board.isKingAttacked -> "Chiếu tướng!"
             isOnlineMode() && onlineP2PReady && !st.isGameOver -> {
-                if (board.sideToMove == onlineMySide) "Lượt của bạn (P2P Direct)" else "Chờ đối thủ (P2P Direct)"
+                if (board.sideToMove == onlineMySide) "Lượt của bạn" else "Chờ đối thủ"
             }
             else -> st.statusText
         }

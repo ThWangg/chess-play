@@ -90,13 +90,13 @@ fun GameMenuDialog(
             ) {
                 Text("Chế độ:", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
 
-                ModeRadioItem("Người vs Người (Tìm trận tự động)", mode == GameMode.ONLINE_MATCH, Modifier.fillMaxWidth()) {
+                ModeRadioItem("Người vs Người", mode == GameMode.ONLINE_MATCH, Modifier.fillMaxWidth()) {
                     mode = GameMode.ONLINE_MATCH
                 }
                 ModeRadioItem("Người vs Máy", mode == GameMode.PVE, Modifier.fillMaxWidth()) {
                     mode = GameMode.PVE
                 }
-                ModeRadioItem("Tự tạo bàn đấu (Chơi với bạn bè)", mode == GameMode.ONLINE_ROOM, Modifier.fillMaxWidth()) {
+                ModeRadioItem("Tự tạo bàn đấu", mode == GameMode.ONLINE_ROOM, Modifier.fillMaxWidth()) {
                     mode = GameMode.ONLINE_ROOM
                 }
 
@@ -133,7 +133,7 @@ fun GameMenuDialog(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text("Cầm quân:", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Row(modifier = Modifier.fillMaxWidth()) {
-                            ModeRadioItem("Trắng (đi trước)", humanSide == Side.WHITE, Modifier.weight(1f)) {
+                            ModeRadioItem("Trắng", humanSide == Side.WHITE, Modifier.weight(1f)) {
                                 humanSide = Side.WHITE
                             }
                             ModeRadioItem("Đen", humanSide == Side.BLACK, Modifier.weight(1f)) {
@@ -144,17 +144,17 @@ fun GameMenuDialog(
 
                     GameMode.ONLINE_ROOM -> {
                         Text("Tùy chọn bàn đấu:", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        ModeRadioItem("Tạo phòng mới (lấy mã 6 ký tự)", roomAction == "create", Modifier.fillMaxWidth()) {
+                        ModeRadioItem("Tạo phòng mới", roomAction == "create", Modifier.fillMaxWidth()) {
                             roomAction = "create"
                         }
-                        ModeRadioItem("Nhập mã phòng của bạn bè", roomAction == "join", Modifier.fillMaxWidth()) {
+                        ModeRadioItem("Nhập mã phòng", roomAction == "join", Modifier.fillMaxWidth()) {
                             roomAction = "join"
                         }
                         if (roomAction == "join") {
                             OutlinedTextField(
                                 value = roomCode,
                                 onValueChange = { roomCode = it.uppercase().take(8) },
-                                placeholder = { Text("Nhập mã phòng (VD: A1B2C3)", color = ChessColors.TextMuted) },
+                                placeholder = { Text("Nhập mã phòng 6 ký tự", color = ChessColors.TextMuted) },
                                 singleLine = true,
                                 colors = inputColors,
                                 modifier = Modifier.fillMaxWidth()

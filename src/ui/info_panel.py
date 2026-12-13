@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
 class InfoPanel(QWidget):
     new_game_clicked    = Signal()
     flip_clicked        = Signal()
-    undo_clicked        = Signal()
     draw_clicked        = Signal()
     resign_clicked      = Signal()
     copy_room_clicked   = Signal()
@@ -138,7 +137,7 @@ class InfoPanel(QWidget):
         chat_lay.setContentsMargins(0, 4, 0, 0)
         chat_lay.setSpacing(4)
 
-        chat_lbl = QLabel("Chat P2P (DataChannel)")
+        chat_lbl = QLabel("Chat P2P")
         chat_lbl.setFont(QFont("Arial", 9, QFont.Bold))
         chat_lbl.setStyleSheet("color: #bababa; background: transparent;")
         chat_lay.addWidget(chat_lbl)
@@ -230,25 +229,18 @@ class InfoPanel(QWidget):
         btn_flip.clicked.connect(self.flip_clicked)
         row1.addWidget(btn_flip)
 
-        self._btn_undo = QPushButton("Hoàn tác")
-        self._btn_undo.setStyleSheet(_BTN)
-        self._btn_undo.clicked.connect(self.undo_clicked)
-        row1.addWidget(self._btn_undo)
-        root.addLayout(row1)
-
-        row2 = QHBoxLayout()
         self._btn_draw = QPushButton("Cầu hòa")
         self._btn_draw.setStyleSheet(_BTN)
         self._btn_draw.clicked.connect(self.draw_clicked)
-        row2.addWidget(self._btn_draw)
+        row1.addWidget(self._btn_draw)
+        root.addLayout(row1)
 
         self._btn_resign = QPushButton("Đầu hàng")
         self._btn_resign.setStyleSheet(_BTN_RED)
         self._btn_resign.clicked.connect(self.resign_clicked)
-        row2.addWidget(self._btn_resign)
-        root.addLayout(row2)
+        root.addWidget(self._btn_resign)
 
-        self._btn_reconnect = QPushButton("Nối lại P2P (ICE Restart)")
+        self._btn_reconnect = QPushButton("Nối lại P2P")
         self._btn_reconnect.setStyleSheet(_BTN)
         self._btn_reconnect.clicked.connect(self.ice_restart_clicked)
         self._btn_reconnect.setVisible(False)
@@ -274,18 +266,16 @@ class InfoPanel(QWidget):
         self._btn_copy_room.setVisible(False)
         self._chat_container.setVisible(False)
         self._btn_reconnect.setVisible(False)
-        self._btn_undo.setVisible(True)
         self._btn_draw.setVisible(False)
         self._btn_resign.setVisible(True)
         self.set_ai_status("Máy sẵn sàng")
 
     def set_online_waiting(self, text: str, show_copy: bool = False) -> None:
-        self._mode_label.setText("Tìm trận / Phòng bạn bè (P2P)")
+        self._mode_label.setText("Tìm trận trực tuyến")
         self._sub_label.setVisible(True)
         self._btn_copy_room.setVisible(show_copy)
         self._chat_container.setVisible(False)
         self._btn_reconnect.setVisible(False)
-        self._btn_undo.setVisible(False)
         self._btn_draw.setVisible(False)
         self._btn_resign.setVisible(False)
         self.set_ai_status(text)
@@ -305,7 +295,6 @@ class InfoPanel(QWidget):
         self._btn_copy_room.setVisible(False)
         self._chat_container.setVisible(True)
         self._btn_reconnect.setVisible(True)
-        self._btn_undo.setVisible(False)
         self._btn_draw.setVisible(True)
         self._btn_resign.setVisible(True)
         self.set_ai_status(f"Kênh: {transport}")
@@ -315,9 +304,6 @@ class InfoPanel(QWidget):
             "color: #81b64c; padding: 6px; background: #1e1d1a; border-radius: 5px;"
         )
         self._sub_label.setText(text)
-
-    def set_board_locked(self, locked: bool) -> None:
-        self._btn_undo.setEnabled(not locked)
 
     def update_state(self, board: chess.Board) -> None:
         if not board.is_game_over():
@@ -330,15 +316,15 @@ class InfoPanel(QWidget):
             winner = "Trắng" if board.turn == chess.BLACK else "Đen"
             return f"Chiếu bí! {winner} thắng."
         if board.is_stalemate():
-            return "Hòa cờ (Stalemate)"
+            return "Hòa cờ - Hết nước đi"
         if board.is_insufficient_material():
-            return "Hòa cờ (Thiếu quân)"
+            return "Hòa cờ - Thiếu quân"
         if board.is_seventyfive_moves():
-            return "Hòa cờ (75 nước)"
+            return "Hòa cờ - 75 nước"
         if board.is_fivefold_repetition():
-            return "Hòa cờ (Lặp lại 5 lần)"
+            return "Hòa cờ - Lặp thế cờ"
         if board.is_fifty_moves():
-            return "Hòa cờ (50 nước)"
+            return "Hòa cờ - 50 nước"
         if board.is_check():
             return "Chiếu tướng!"
         return ""

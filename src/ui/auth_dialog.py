@@ -47,7 +47,7 @@ QPushButton#primary:hover { background-color: #95c95f; }
 class AuthDialog(QDialog):
     def __init__(self, server_url: str = DEFAULT_SERVER_URL, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Tài khoản - Chess VKU")
+        self.setWindowTitle("Tài khoản - Cờ vua")
         self.setModal(True)
         self.setMinimumWidth(340)
         self.setStyleSheet(_STYLE)
@@ -65,12 +65,12 @@ class AuthDialog(QDialog):
         title.setAlignment(Qt.AlignCenter)
         root.addWidget(title)
 
-        root.addWidget(QLabel("Tên đăng nhập (>= 3 ký tự):"))
+        root.addWidget(QLabel("Tên đăng nhập:"))
         self._user_edit = QLineEdit()
-        self._user_edit.setPlaceholderText("VD: quang24ite")
+        self._user_edit.setPlaceholderText("Nhập tên đăng nhập...")
         root.addWidget(self._user_edit)
 
-        root.addWidget(QLabel("Mật khẩu (>= 4 ký tự):"))
+        root.addWidget(QLabel("Mật khẩu:"))
         self._pass_edit = QLineEdit()
         self._pass_edit.setEchoMode(QLineEdit.Password)
         self._pass_edit.setPlaceholderText("Nhập mật khẩu...")

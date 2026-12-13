@@ -1,6 +1,5 @@
 """
-PlayerBar: Thanh thông tin người chơi trên/dưới bàn cờ (giống Chess.com, không emoji).
-Hiển thị: Tên (Elo), chênh lệch lực lượng (+N), và đồng hồ đếm ngược.
+PlayerBar: Thanh thông tin người chơi trên/dưới bàn cờ (không emoji, có box Elo riêng giống timer).
 """
 from __future__ import annotations
 
@@ -35,14 +34,14 @@ _SYMBOLS = {
 class PlayerBar(QWidget):
     def __init__(self, default_name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(40)
+        self.setFixedHeight(42)
         self.setStyleSheet(
             "background-color: #262421; border-radius: 6px; padding: 2px 8px;"
         )
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 4, 10, 4)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         self._name_lbl = QLabel(default_name)
         self._name_lbl.setFont(QFont("Arial", 11, QFont.Bold))
@@ -54,6 +53,17 @@ class PlayerBar(QWidget):
         self._cap_lbl.setStyleSheet("color: #bababa; background: transparent;")
         layout.addWidget(self._cap_lbl, stretch=1)
 
+        # Box riêng cho Elo (kiểu hộp giống timer)
+        self._elo_lbl = QLabel("Elo 1200")
+        self._elo_lbl.setAlignment(Qt.AlignCenter)
+        self._elo_lbl.setFixedWidth(84)
+        self._elo_lbl.setFont(QFont("Courier New", 11, QFont.Bold))
+        self._elo_lbl.setStyleSheet(
+            "background-color: #1e1d1a; color: #81b64c; border: 1px solid #3c3a37; "
+            "border-radius: 4px; padding: 3px 6px;"
+        )
+        layout.addWidget(self._elo_lbl)
+
         self._clock_lbl = QLabel("--:--")
         self._clock_lbl.setAlignment(Qt.AlignCenter)
         self._clock_lbl.setFixedWidth(74)
@@ -62,10 +72,13 @@ class PlayerBar(QWidget):
         layout.addWidget(self._clock_lbl)
 
     def set_player(self, name: str, elo: int | None = None) -> None:
+        self._name_lbl.setText(name)
         if elo is not None:
-            self._name_lbl.setText(f"{name} ({elo})")
+            self._elo_lbl.setText(f"Elo {elo}")
+            self._elo_lbl.setVisible(True)
         else:
-            self._name_lbl.setText(name)
+            self._elo_lbl.setText("Elo --")
+            self._elo_lbl.setVisible(True)
 
     def set_clock(self, seconds_left: int | None, active: bool) -> None:
         if seconds_left is None:
@@ -88,7 +101,6 @@ class PlayerBar(QWidget):
         )
 
     def update_captured(self, board: chess.Board, side: chess.Color) -> None:
-        """Hiển thị quân đối thủ bị bên `side` ăn và lợi thế điểm."""
         opp = not side
         captured_parts = []
         my_score = 0
@@ -103,5 +115,5 @@ class PlayerBar(QWidget):
                 captured_parts.append(_SYMBOLS[pt] * lost)
 
         diff = my_score - opp_score
-        diff_txt = f" (+{diff})" if diff > 0 else ""
+        diff_txt = f" +{diff}" if diff > 0 else ""
         self._cap_lbl.setText(" ".join(captured_parts) + diff_txt)

@@ -11,7 +11,7 @@ from src.ui.main_window import MainWindow
 
 def main() -> None:
     app = QApplication(sys.argv)
-    app.setApplicationName("Chess - VKU DACS4")
+    app.setApplicationName("Cờ vua")
     app.setStyle("Fusion")
     window = MainWindow()
     window.show()
