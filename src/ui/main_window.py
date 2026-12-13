@@ -1,7 +1,3 @@
-"""
-MainWindow: Giao diện chính phong cách Chess.com (Desktop Python PySide6, không emoji, ẩn Server URL).
-3 chế độ: Người vs Người (Tìm trận P2P), Người vs Máy (PvE), Tự tạo bàn đấu (Phòng bạn bè P2P).
-"""
 from __future__ import annotations
 
 import chess
@@ -77,7 +73,6 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Left Sidebar (Chess.com style)
         sidebar = QWidget()
         sidebar.setFixedWidth(185)
         sidebar.setStyleSheet("background-color: #21201d;")
@@ -143,7 +138,6 @@ class MainWindow(QMainWindow):
 
         root.addWidget(sidebar)
 
-        # Stacked Pages (0 = Board, 1 = Profile)
         self._stack = QStackedWidget()
         root.addWidget(self._stack, stretch=1)
 
@@ -180,7 +174,6 @@ class MainWindow(QMainWindow):
             "Kéo-thả hoặc chạm để đi quân | Phím tắt: F = Lật bàn, N = Ván mới, Ctrl+L = Xem Log P2P"
         )
 
-        # Signals
         self.board_widget.move_made.connect(self._on_human_move)
         self.info_panel.new_game_clicked.connect(self._show_game_menu)
         self.info_panel.flip_clicked.connect(self._flip_board)
@@ -190,7 +183,6 @@ class MainWindow(QMainWindow):
         self.info_panel.chat_sent.connect(self._send_p2p_chat)
         self.info_panel.ice_restart_clicked.connect(self._manual_ice_restart)
 
-        # Mặc định khởi động vào Người vs Máy (Trung bình)
         self._state.set_mode(GameMode.PVE, ai_level=AiLevel.MEDIUM, human_color=chess.WHITE)
         self.board_widget.set_allowed_color(chess.WHITE)
         self.info_panel.set_pve_mode(AiLevel.LABELS[AiLevel.MEDIUM])
@@ -295,7 +287,6 @@ class MainWindow(QMainWindow):
             self._btn_auth.setText("Đăng xuất")
             self._refresh_bars_and_status()
 
-    # ── Game Menu & Reset ─────────────────────────────────────────────────────
     def _show_game_menu(self) -> None:
         self._switch_page(0)
         default_name = self._user_profile["username"] if self._user_profile else "Player"
@@ -359,7 +350,6 @@ class MainWindow(QMainWindow):
             self._clock_timer.start()
         self._refresh_bars_and_status()
 
-    # ── Clocks & PlayerBars ───────────────────────────────────────────────────
     def _on_clock_tick(self) -> None:
         if self._state.is_game_over or self._time_limit_sec <= 0:
             self._clock_timer.stop()
@@ -435,7 +425,6 @@ class MainWindow(QMainWindow):
             self.bottom_bar.update_captured(board, chess.BLACK)
             self.bottom_bar.set_clock(b_clock, b_active)
 
-    # ── Người chơi đi ────────────────────────────────────────────────────────
     def _on_human_move(self, move: chess.Move) -> None:
         board = self.board_widget.board
         san_str = self._get_san(board, move)
@@ -457,7 +446,6 @@ class MainWindow(QMainWindow):
         if self._state.is_ai_turn(board):
             self._trigger_ai()
 
-    # ── Online Pure P2P (Người vs Người / Tự tạo bàn đấu) ────────────────────
     def _start_online_game(self, dlg: GameMenuDialog) -> None:
         self.board_widget.setEnabled(False)
         msg = "Đang tìm đối thủ ngẫu nhiên..." if dlg.online_action == "quick" else "Đang kết nối máy chủ..."
@@ -718,7 +706,6 @@ class MainWindow(QMainWindow):
         self._refresh_bars_and_status()
         QMessageBox.warning(self, "Lỗi kết nối Online", message)
 
-    # ── AI Worker ─────────────────────────────────────────────────────────────
     def _trigger_ai(self) -> None:
         self._cancel_worker()
         self.board_widget.setEnabled(False)
@@ -763,7 +750,6 @@ class MainWindow(QMainWindow):
                 self._net_worker.wait(800)
             self._net_worker = None
 
-    # ── Draw / Resign / Game Over ─────────────────────────────────────────────
     def _offer_draw(self) -> None:
         if self._state.is_game_over or not self._state.is_online or not self._net_worker:
             return

@@ -1,7 +1,3 @@
-"""
-HTTP Client nhẹ (chỉ dùng urllib.request chuẩn) để gọi Auth / Profile / Match History API
-của Signaling Server, kèm lưu lịch sử cục bộ khi chơi Offline.
-"""
 from __future__ import annotations
 
 import json

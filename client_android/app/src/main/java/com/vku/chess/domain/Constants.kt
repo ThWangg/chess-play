@@ -3,9 +3,9 @@ package com.vku.chess.domain
 import androidx.compose.ui.graphics.Color
 
 enum class GameMode {
-    ONLINE_MATCH, // Nguoi vs Nguoi (Tim tran tu dong P2P)
-    PVE,          // Nguoi vs May
-    ONLINE_ROOM   // Tu tao ban dau (Phong rieng ban be P2P)
+    ONLINE_MATCH,
+    PVE,
+    ONLINE_ROOM
 }
 
 object AiLevel {
@@ -66,7 +66,6 @@ object ChessColors {
     val TextMuted = Color(0xFFBABABA)
     val Danger = Color(0xFF922B21)
 
-    // Board Tournament Green
     val SquareLight = Color(0xFFEEEED2)
     val SquareDark = Color(0xFF769656)
     val SelectHighlight = Color(0xB4F6F669)

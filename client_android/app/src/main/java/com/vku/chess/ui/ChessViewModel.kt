@@ -61,7 +61,7 @@ data class ChessUiState(
     val showAuthDialog: Boolean = false,
     val showDrawConfirm: Boolean = false,
     val showRematchConfirm: Boolean = false,
-    val currentTab: Int = 0, // 0 = Board, 1 = Profile
+    val currentTab: Int = 0,
     val lastConfig: GameConfig = GameConfig(mode = GameMode.PVE),
     val userProfile: UserProfile? = null,
     val authError: String = "",

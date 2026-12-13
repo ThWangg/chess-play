@@ -1,8 +1,3 @@
-"""
-Alpha-Beta Pruning (Negamax) — dùng cho cấp 3 và cấp 4.
-Cấp 3 (depth=3): Alpha-Beta thuần.
-Cấp 4 (depth=4): Alpha-Beta + Quiescence Search + Killer/History.
-"""
 from __future__ import annotations
 
 import chess
@@ -12,18 +7,12 @@ from src.ai.evaluator import evaluate
 from src.ai.move_ordering import KillerTable, HistoryTable, order_moves
 
 
-# ── Quiescence Search ─────────────────────────────────────────────────────────
 def _quiescence(
     board:   chess.Board,
     alpha:   int,
     beta:    int,
     qdepth:  int,
 ) -> int:
-    """
-    Chỉ duyệt các nước ăn quân để ổn định điểm số.
-    Tránh Horizon Effect: không đánh giá giữa chừng chuỗi trao đổi quân.
-    """
-    # stand_pat: điểm hiện tại theo góc nhìn bên đang đi
     turn_factor = 1 if board.turn == chess.WHITE else -1
     stand_pat   = evaluate(board) * turn_factor
 
@@ -51,7 +40,6 @@ def _quiescence(
     return alpha
 
 
-# ── Negamax Alpha-Beta ────────────────────────────────────────────────────────
 def _negamax(
     board:    chess.Board,
     depth:    int,
@@ -64,9 +52,8 @@ def _negamax(
 ) -> int:
     if board.is_game_over():
         if board.is_checkmate():
-            # Bên đang có lượt đi bị chiếu bí → thua → âm vô cực
-            return -(CHECKMATE - 50)   # -50 để AI ưu tiên checkmate nhanh hơn
-        return 0  # hòa
+            return -(CHECKMATE - 50)
+        return 0
 
     if depth == 0:
         if use_q:
@@ -88,7 +75,6 @@ def _negamax(
             best = score
 
         if score >= beta:
-            # Beta cutoff: cập nhật Killer và History
             if not board.is_capture(move):
                 killers.store(move, depth)
                 history.update(move, depth)
@@ -100,7 +86,6 @@ def _negamax(
     return best
 
 
-# ── Entry Point ───────────────────────────────────────────────────────────────
 def find_move_alphabeta(
     board:    chess.Board,
     depth:    int,
@@ -109,16 +94,6 @@ def find_move_alphabeta(
     history:  HistoryTable | None = None,
     pv_move:  chess.Move   | None = None,
 ) -> chess.Move | None:
-    """
-    Tìm nước đi tốt nhất bằng Alpha-Beta Pruning (Negamax).
-
-    Args:
-        depth:   Độ sâu tìm kiếm.
-        use_q:   True → bật Quiescence Search ở lá (cấp 4).
-        killers: Dùng chung với IDDFS nếu có.
-        history: Dùng chung với IDDFS nếu có.
-        pv_move: Nước PV từ IDDFS iteration trước.
-    """
     legal = list(board.legal_moves)
     if not legal:
         return None

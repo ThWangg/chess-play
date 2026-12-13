@@ -1,11 +1,3 @@
-"""
-NetworkWorker: QThread chạy asyncio event loop cho kết nối Online Pure P2P.
-Tính năng Lập trình mạng P2P thuần:
-- Signaling Hub (FastAPI + Socket.io) CHỈ ghép trận & trao đổi SDP/ICE.
-- WebRTC DataChannel truyền 100%: move (kèm seq + fen checksum), chat, sync_request/sync_state,
-  draw, resign, rematch, và ping/pong đo RTT.
-- ICE Restart tự động nối lại kênh P2P khi mạng gián đoạn ngắn (Wi-Fi <-> 4G / drop).
-"""
 from __future__ import annotations
 
 import asyncio
@@ -33,30 +25,30 @@ STUN_SERVERS = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]
 
 class NetworkWorker(QThread):
     connected           = Signal()
-    room_created        = Signal(str)             # room_code
-    queue_waiting       = Signal(str)             # message
-    match_found         = Signal(str, str, str)   # room_code, color, opponent_name
-    p2p_ready           = Signal()                # DataChannel opened
-    opponent_move       = Signal(str, int, str)   # uci, seq, expected_fen
-    chat_received       = Signal(str, str)        # sender, text
-    sync_requested      = Signal()                # peer asks for full state
-    sync_state_received = Signal(list, str, int)  # moves_uci, fen, seq
+    room_created        = Signal(str)
+    queue_waiting       = Signal(str)
+    match_found         = Signal(str, str, str)
+    p2p_ready           = Signal()
+    opponent_move       = Signal(str, int, str)
+    chat_received       = Signal(str, str)
+    sync_requested      = Signal()
+    sync_state_received = Signal(list, str, int)
     opponent_resigned   = Signal()
     draw_offered        = Signal()
     draw_declined       = Signal()
     draw_accepted       = Signal()
     rematch_offered     = Signal()
     rematch_accepted    = Signal()
-    reconnecting        = Signal(str)             # ICE restart status
-    opponent_left       = Signal(str)             # reason
-    transport_changed   = Signal(str)             # "WebRTC P2P Direct (RTT: X ms)"
-    error_occurred      = Signal(str)             # message
-    log_event           = Signal(str)             # timestamped P2P debug log line
+    reconnecting        = Signal(str)
+    opponent_left       = Signal(str)
+    transport_changed   = Signal(str)
+    error_occurred      = Signal(str)
+    log_event           = Signal(str)
 
     def __init__(
         self,
         server_url:  str,
-        action:      str,          # "create" | "join" | "quick"
+        action:      str,
         player_name: str,
         room_code:   str = "",
         parent=None,
@@ -92,7 +84,6 @@ class NetworkWorker(QThread):
                     out.append(f"{parts[7]} {parts[4]}:{parts[5]} ({parts[2]})")
         return out
 
-    # ── Public thread-safe API ────────────────────────────────────────────────
     def send_move(self, uci: str, seq: int = 0, fen: str = "") -> None:
         self._send_dc_json({"type": "move", "uci": uci, "seq": seq, "fen": fen})
 
@@ -143,7 +134,6 @@ class NetworkWorker(QThread):
         if self._stop_event:
             self._stop_event.set()
 
-    # ── Thread Entry ──────────────────────────────────────────────────────────
     def run(self) -> None:
         if not _HAS_WEBRTC:
             self.error_occurred.emit("Thiếu thư viện aiortc để chạy P2P thuần. Hãy chạy: pip install aiortc")
@@ -389,7 +379,6 @@ class NetworkWorker(QThread):
         self.reconnecting.emit(msg)
         self.transport_changed.emit(msg)
 
-        # Đảm bảo Signaling Socket.io đang kết nối để trao đổi SDP mới
         if self._sio and not self._sio.connected:
             try:
                 await self._sio.connect(
@@ -406,7 +395,6 @@ class NetworkWorker(QThread):
         if self._is_initiator:
             await self._setup_webrtc(is_initiator=True, is_restart=True)
         else:
-            # Báo cho Initiator khởi tạo lại ICE Offer mới
             if self._sio and self._sio.connected and self._room_code:
                 await self._sio.emit(
                     "webrtc_signal",

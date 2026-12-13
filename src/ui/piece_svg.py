@@ -1,7 +1,3 @@
-"""
-Quân cờ chuẩn cburnett (FIDE/Lichess) lấy trực tiếp từ python-chess (chess.svg)
-và các file PNG nền trong suốt tại client_windows/assets/pieces/.
-"""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -20,7 +16,6 @@ ASSETS_PIECES_DIR = Path(__file__).resolve().parents[2] / "client_windows" / "as
 
 @lru_cache(maxsize=12)
 def get_svg(symbol: str) -> bytes:
-    """Trả về SVG bytes chuẩn cho ký hiệu quân cờ (vd: 'wK', 'bP')."""
     fen_sym = _SYM_MAP.get(symbol)
     if not fen_sym:
         return b""

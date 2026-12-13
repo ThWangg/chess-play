@@ -1,6 +1,3 @@
-"""
-InfoPanel: Panel điều khiển bên phải bàn cờ (chuẩn Chess.com, 3 chế độ, bảng 2 cột, không emoji).
-"""
 from __future__ import annotations
 
 import chess
@@ -131,7 +128,6 @@ class InfoPanel(QWidget):
         self._move_table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         root.addWidget(self._move_table)
 
-        # Khung Chat P2P trực tiếp (ẩn khi PvE, hiện khi Online P2P)
         self._chat_container = QWidget()
         chat_lay = QVBoxLayout(self._chat_container)
         chat_lay.setContentsMargins(0, 4, 0, 0)
@@ -259,7 +255,6 @@ class InfoPanel(QWidget):
     def clear_chat(self) -> None:
         self._chat_list.clear()
 
-    # ── Public API ────────────────────────────────────────────────────────────
     def set_pve_mode(self, level_name: str) -> None:
         self._mode_label.setText(f"Người vs Máy | {level_name}")
         self._sub_label.setVisible(True)

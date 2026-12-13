@@ -1,16 +1,3 @@
-"""
-Live E2E Multi-Instance Pure P2P Test qua Render Signaling Server + Google STUN.
-Kiểm thử đồng thời 4 instances (2 cặp trận song song):
-  - Cặp 1 (Phòng riêng create/join): Win_Peer1 (bundled SDP) <-> AndroidProto_Peer2 (trickle ICE format)
-  - Cặp 2 (Tìm trận nhanh quick_match): AndroidProto_Peer3 <-> Win_Peer4
-Kiểm tra:
-  - Kết nối Signaling tới https://chess-vku-signaling.onrender.com
-  - STUN srflx candidate gathering qua stun:stun.l.google.com:19302
-  - WebRTC DataChannel mở 2 chiều & đo RTT (ms)
-  - Truyền nước đi kèm seq + FEN checksum, Chat P2P, Sync Request/State
-  - Tắt Socket.io Signaling giữa trận mà DataChannel P2P vẫn gửi nhận bình thường (chứng minh Pure P2P)
-  - ICE Restart nối lại P2P thành công
-"""
 from __future__ import annotations
 
 import asyncio
@@ -86,7 +73,6 @@ class SimulatedPeer:
         return found
 
     def _split_sdp_and_candidates(self, sdp: str) -> tuple[str, list[str]]:
-        """Mô phỏng Android gửi SDP không kèm candidate + trickle từng ICE candidate rời."""
         kept = []
         cands = []
         for line in sdp.splitlines():
@@ -286,15 +272,12 @@ async def run_pair_test(label: str, p1: SimulatedPeer, p2: SimulatedPeer, use_qu
     await asyncio.wait_for(asyncio.gather(p1.dc_open_ev.wait(), p2.dc_open_ev.wait()), timeout=15.0)
     print(f"  [OK] WebRTC DataChannel OPEN | STUN srflx p1={p1.srflx_ips[:1]} p2={p2.srflx_ips[:1]}")
 
-    # 1. Đo RTT trực tiếp P2P
     avg_rtt = await p1.ping_rtt(count=5)
     print(f"  [OK] Pure P2P Avg RTT (5 pings): {avg_rtt:.2f} ms")
 
-    # 2. NGẮT KẾT NỐI SIGNALING SERVER (chứng minh Pure P2P không cần server sau bắt tay)
     await p1.disconnect_signaling_only()
     await p2.disconnect_signaling_only()
 
-    # 3. Truyền nước đi & Chat P2P KHI KHÔNG CÒN SIGNALING SERVER
     white_p, black_p = (p1, p2) if p1.color == "white" else (p2, p1)
     black_p.move_ev.clear()
     await white_p.send_move("e2e4")
@@ -312,7 +295,6 @@ async def run_pair_test(label: str, p1: SimulatedPeer, p2: SimulatedPeer, use_qu
     await asyncio.wait_for(black_p.chat_ev.wait(), timeout=5.0)
     print(f"  [OK] P2P Chat received: '{black_p.received_chats[-1]['text']}'")
 
-    # 4. Test Auto-Sync Request/State
     black_p.sync_ev.clear()
     black_p.dc.send(json.dumps({"type": "sync_request"}))
     await asyncio.wait_for(black_p.sync_ev.wait(), timeout=5.0)
@@ -324,10 +306,6 @@ async def run_pair_test(label: str, p1: SimulatedPeer, p2: SimulatedPeer, use_qu
 
 
 async def main() -> None:
-    # Chạy 3 cặp (6 instances) đồng thời trên Render:
-    # Pair 1: Windows <-> Android (Vanilla ICE Full SDP - giống thực tế mới cập nhật)
-    # Pair 2: Android <-> Windows (Quick Match)
-    # Pair 3: Windows <-> Windows (Friend Room)
     p1 = SimulatedPeer("Win_Node1", "Windows(aiortc)", trickle_ice=False)
     p2 = SimulatedPeer("Andr_Node2", "Android(FullSDP)", trickle_ice=False)
     p3 = SimulatedPeer("Andr_Node3", "Android(TrickleICE)", trickle_ice=True)

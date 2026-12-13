@@ -1,9 +1,3 @@
-"""
-GameMenuDialog: Chọn đúng 3 chế độ chơi (chuẩn Chess.com, ẩn link Server, không emoji):
-1. Người vs Người (Tìm trận tự động Online P2P)
-2. Người vs Máy (PvE)
-3. Tự tạo bàn đấu (Phòng riêng bạn bè Online P2P)
-"""
 from __future__ import annotations
 
 import chess
@@ -107,7 +101,6 @@ class GameMenuDialog(QDialog):
         root.addWidget(self._rb_pve)
         root.addWidget(self._rb_room)
 
-        # Thời gian mỗi bên
         t_lbl = QLabel("Thời gian mỗi bên:")
         t_lbl.setFont(QFont("Arial", 10, QFont.Bold))
         root.addWidget(t_lbl)
@@ -121,7 +114,6 @@ class GameMenuDialog(QDialog):
 
         root.addWidget(self._sep())
 
-        # Section 1: Tìm trận nhanh (Online Match)
         self._match_section = QWidget()
         m_lay = QVBoxLayout(self._match_section)
         m_lay.setContentsMargins(0, 0, 0, 0)
@@ -132,7 +124,6 @@ class GameMenuDialog(QDialog):
         m_lay.addWidget(m_desc)
         root.addWidget(self._match_section)
 
-        # Section 2: Người vs Máy (PvE)
         self._ai_section = QWidget()
         ai_layout = QVBoxLayout(self._ai_section)
         ai_layout.setContentsMargins(0, 0, 0, 0)
@@ -164,7 +155,6 @@ class GameMenuDialog(QDialog):
         ai_layout.addLayout(color_row)
         root.addWidget(self._ai_section)
 
-        # Section 3: Tự tạo bàn đấu (Friend Room)
         self._room_section = QWidget()
         r_layout = QVBoxLayout(self._room_section)
         r_layout.setContentsMargins(0, 0, 0, 0)

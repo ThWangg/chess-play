@@ -1,12 +1,3 @@
-"""
-AIWorker: QThread chạy ngầm thuật toán AI — không block GUI PySide6.
-
-Signals:
-  thinking_started()          → MainWindow khoá bàn cờ, hiện label "Đang suy nghĩ..."
-  thinking_finished()         → MainWindow mở khoá bàn cờ
-  move_ready(chess.Move)      → MainWindow nhận nước đi và thực hiện
-  status_update(str)          → MainWindow hiện text trạng thái (cấp độ, thời gian...)
-"""
 from __future__ import annotations
 
 import time
@@ -20,7 +11,7 @@ from src.ai.controller  import get_best_move
 class AIWorker(QThread):
     thinking_started  = Signal()
     thinking_finished = Signal()
-    move_ready        = Signal(object)   # chess.Move
+    move_ready        = Signal(object)
     status_update     = Signal(str)
 
     def __init__(
@@ -30,12 +21,11 @@ class AIWorker(QThread):
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self._board      = board.copy()   # snapshot độc lập, tránh race condition
+        self._board      = board.copy()
         self._level      = level
         self._cancelled  = False
 
     def cancel(self) -> None:
-        """Gọi khi người chơi bấm New Game hoặc Undo trước khi AI đi xong."""
         self._cancelled = True
 
     def run(self) -> None:

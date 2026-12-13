@@ -424,7 +424,6 @@ private fun PlayerBarRow(bar: PlayerBarState) {
                 fontFamily = FontFamily.Monospace
             )
         }
-        // Box rieng cho Elo (giong box timer)
         Box(
             modifier = Modifier
                 .background(ChessColors.BgItem, RoundedCornerShape(4.dp))

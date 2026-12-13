@@ -1,6 +1,3 @@
-"""
-Unit tests cho Server RoomManager, SQLite Auth/Games DB và Pure P2P aiortc DataChannel.
-"""
 import asyncio
 import json
 import tempfile
@@ -23,9 +20,9 @@ class TestRoomManager(unittest.TestCase):
         joined, err = mgr.join_room(room.code, "sid2", "Bob")
         self.assertEqual(err, "")
         self.assertIsNotNone(joined)
-        self.assertTrue(joined.is_full)  # type: ignore[union-attr]
-        self.assertEqual(joined.players[0].color, "white")  # type: ignore[union-attr]
-        self.assertEqual(joined.players[1].color, "black")  # type: ignore[union-attr]
+        self.assertTrue(joined.is_full)
+        self.assertEqual(joined.players[0].color, "white")
+        self.assertEqual(joined.players[1].color, "black")
 
         extra, err2 = mgr.join_room(room.code, "sid3", "Eve")
         self.assertIsNone(extra)
@@ -39,7 +36,7 @@ class TestRoomManager(unittest.TestCase):
 
         r2 = mgr.quick_match("sid2", "Bob")
         self.assertIsNotNone(r2)
-        self.assertTrue(r2.is_full)  # type: ignore[union-attr]
+        self.assertTrue(r2.is_full)
         self.assertEqual(len(mgr.waiting_queue), 0)
 
     def test_leave_notifies_opponent(self) -> None:
@@ -65,7 +62,7 @@ class TestServerAuthAndHistory(unittest.TestCase):
     def test_register_login_and_save_game(self) -> None:
         u1, err1 = db.register_user("alice", "pass123")
         self.assertEqual(err1, "")
-        self.assertEqual(u1["elo"], 1200)  # type: ignore[index]
+        self.assertEqual(u1["elo"], 1200)
 
         u2, err2 = db.register_user("bob", "pass456")
         self.assertEqual(err2, "")
@@ -73,13 +70,13 @@ class TestServerAuthAndHistory(unittest.TestCase):
 
         auth_u, auth_err = db.authenticate_user("alice", "pass123")
         self.assertEqual(auth_err, "")
-        self.assertEqual(auth_u["username"], "alice")  # type: ignore[index]
+        self.assertEqual(auth_u["username"], "alice")
 
         db.save_game("alice", "bob", "white", "Checkmate", "online", "1. e4 e5")
         alice_after = db.get_user("alice")
         bob_after = db.get_user("bob")
-        self.assertGreater(alice_after["elo"], 1200)  # type: ignore[index]
-        self.assertLess(bob_after["elo"], 1200)  # type: ignore[index]
+        self.assertGreater(alice_after["elo"], 1200)
+        self.assertLess(bob_after["elo"], 1200)
         self.assertEqual(len(db.get_user_games("alice")), 1)
 
 

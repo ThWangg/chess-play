@@ -1,6 +1,3 @@
-"""
-ProfileView: Màn hình Hồ sơ người chơi & Lịch sử đấu (phong cách Chess.com, không emoji).
-"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal

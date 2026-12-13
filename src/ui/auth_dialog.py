@@ -1,6 +1,3 @@
-"""
-AuthDialog: Đăng nhập / Đăng ký tài khoản (ẩn Server URL, dùng trực tiếp DEFAULT_SERVER_URL).
-"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt

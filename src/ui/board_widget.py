@@ -1,10 +1,3 @@
-"""
-BoardWidget: Bàn cờ PySide6 chuẩn quốc tế.
-- Bộ quân cburnett (Lichess/FIDE standard).
-- Dấu vết di chuyển: highlight + vòng tròn vết chân + mũi tên vector chỉ hướng.
-- Tọa độ a-h / 1-8 lồng trong ô rìa, tự đổi màu tương phản.
-- Kéo-thả quân cờ, phong cấp tốt, Vua bị chiếu highlight đỏ.
-"""
 from __future__ import annotations
 
 import math
@@ -33,29 +26,25 @@ from PySide6.QtWidgets import (
 
 from .piece_svg import get_png_path, get_svg
 
-# ─── Màu bàn cờ (Tournament Green – chuẩn FIDE) ─────────────────────────────
-CLR_LIGHT       = QColor("#EEEED2")   # trắng ngà
-CLR_DARK        = QColor("#769656")   # xanh lá thi đấu
+CLR_LIGHT       = QColor("#EEEED2")
+CLR_DARK        = QColor("#769656")
 
-# ─── Màu highlight ────────────────────────────────────────────────────────────
-CLR_SELECT      = QColor(246, 246, 105, 180)   # vàng chọn ô
-CLR_LEGAL_DOT   = QColor(0,   0,   0,  80)     # chấm gợi ý nước đi (tối nhạt)
-CLR_LEGAL_RNG   = QColor(0,   0,   0,  80)     # vòng viền ô có quân (ăn được)
-CLR_CHECK       = QColor(220,  50,  50, 180)    # Vua bị chiếu
-CLR_TRACE_FROM  = QColor(255, 235,  59, 110)    # ô xuất phát – vàng nhạt
-CLR_TRACE_TO    = QColor(205, 220,  57, 160)    # ô đích – vàng đậm
-CLR_FOOTPRINT   = QColor(180, 150,   0, 100)    # vòng tròn vết chân (ô xuất phát)
-CLR_ARROW       = QColor(255, 170,   0, 190)    # màu mũi tên hướng đi
-CLR_HINT        = QColor(  0, 188, 212, 160)    # màu gợi ý (xanh ngọc)
+CLR_SELECT      = QColor(246, 246, 105, 180)
+CLR_LEGAL_DOT   = QColor(0,   0,   0,  80)
+CLR_LEGAL_RNG   = QColor(0,   0,   0,  80)
+CLR_CHECK       = QColor(220,  50,  50, 180)
+CLR_TRACE_FROM  = QColor(255, 235,  59, 110)
+CLR_TRACE_TO    = QColor(205, 220,  57, 160)
+CLR_FOOTPRINT   = QColor(180, 150,   0, 100)
+CLR_ARROW       = QColor(255, 170,   0, 190)
+CLR_HINT        = QColor(  0, 188, 212, 160)
 
 
 def _symbol(piece: chess.Piece) -> str:
-    """chess.Piece → key SVG ('wK', 'bP', ...)."""
     color = "w" if piece.color == chess.WHITE else "b"
     return color + piece.symbol().upper()
 
 
-# ─── Dialog phong cấp tốt ─────────────────────────────────────────────────────
 class PromotionDialog(QDialog):
     def __init__(self, color: chess.Color, parent: QWidget | None = None):
         super().__init__(parent)
@@ -99,11 +88,9 @@ class PromotionDialog(QDialog):
         self.accept()
 
 
-# ─── BoardWidget ──────────────────────────────────────────────────────────────
 class BoardWidget(QWidget):
-    """Widget bàn cờ tương tác: quân cburnett + dấu vết + mũi tên vector."""
 
-    move_made = Signal(object)   # chess.Move
+    move_made = Signal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -112,7 +99,7 @@ class BoardWidget(QWidget):
         self._legal_dsts: set[chess.Square]   = set()
         self._last_move:  chess.Move   | None = None
         self._hint_sq:    chess.Square | None = None
-        self._allowed_color: chess.Color | None = None   # None = cho phép cả 2 bên
+        self._allowed_color: chess.Color | None = None
         self._flip         = False
         self._drag_sq:    chess.Square | None = None
         self._drag_pos:   QPointF             = QPointF()
@@ -123,13 +110,11 @@ class BoardWidget(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMouseTracking(True)
 
-    # ── Helpers ───────────────────────────────────────────────────────────────
     @property
     def _sq_size(self) -> float:
         return min(self.width(), self.height()) / 8
 
     def _sq_to_xy(self, sq: chess.Square) -> tuple[float, float]:
-        """Góc trên-trái của ô sq theo pixel."""
         col  = chess.square_file(sq)
         row  = chess.square_rank(sq)
         sz   = self._sq_size
@@ -202,7 +187,6 @@ class BoardWidget(QWidget):
             return True
         return False
 
-    # ── Public API ────────────────────────────────────────────────────────────
     def flip(self) -> None:
         self._flip = not self._flip
         self.update()
@@ -220,11 +204,9 @@ class BoardWidget(QWidget):
         self.update()
 
     def set_allowed_color(self, color: chess.Color | None) -> None:
-        """Giới hạn phe được phép thao tác chuột (dùng cho chế độ Online)."""
         self._allowed_color = color
 
     def load_fen(self, fen: str, flip: bool = False) -> None:
-        """Nạp thế cờ từ chuỗi FEN (dùng cho chế độ Thế cờ tàn)."""
         self.board.set_fen(fen)
         self._selected   = None
         self._legal_dsts = set()
@@ -236,12 +218,10 @@ class BoardWidget(QWidget):
         self.update()
 
     def show_hint(self, sq: chess.Square | None) -> None:
-        """Highlight ô gợi ý quân cần đi."""
         self._hint_sq = sq
         self.update()
 
     def apply_move(self, move: chess.Move) -> None:
-        """Áp dụng nước đi từ AI (không emit move_made để tránh vòng lặp)."""
         if move in self.board.legal_moves:
             self.board.push(move)
             self._last_move  = move
@@ -250,8 +230,7 @@ class BoardWidget(QWidget):
             self._legal_dsts = set()
             self.update()
 
-    # ── paintEvent ────────────────────────────────────────────────────────────
-    def paintEvent(self, _event) -> None:  # type: ignore[override]
+    def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -318,9 +297,7 @@ class BoardWidget(QWidget):
 
         painter.end()
 
-    # ── Vẽ vết chân (footprint) ───────────────────────────────────────────────
     def _draw_trace_footprint(self, painter: QPainter, sq: chess.Square) -> None:
-        """Vẽ vòng tròn mờ ở tâm ô xuất phát – dấu vết quân vừa rời đi."""
         sz    = self._sq_size
         cx, cy = (c + sz / 2 for c in self._sq_to_xy(sq))
         r     = sz * 0.28
@@ -328,17 +305,15 @@ class BoardWidget(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
 
-    # ── Vẽ mũi tên vector chỉ hướng đi ──────────────────────────────────────
     def _draw_move_arrow(self, painter: QPainter, from_sq: chess.Square, to_sq: chess.Square) -> None:
-        """Vẽ mũi tên bán trong suốt từ tâm ô xuất phát đến tâm ô đích."""
         if from_sq == to_sq:
             return
         sz   = self._sq_size
         p1   = self._sq_center(from_sq)
         p2   = self._sq_center(to_sq)
-        shaft_w = max(4.0, sz * 0.13)   # độ dày thân mũi tên
-        head_w  = shaft_w * 2.8         # chiều rộng đầu mũi tên
-        head_len = shaft_w * 3.0        # chiều dài đầu mũi tên
+        shaft_w = max(4.0, sz * 0.13)
+        head_w  = shaft_w * 2.8
+        head_len = shaft_w * 3.0
 
         dx = p2.x() - p1.x()
         dy = p2.y() - p1.y()
@@ -349,7 +324,6 @@ class BoardWidget(QWidget):
         ux, uy = dx / length, dy / length
         px, py = -uy, ux
 
-        # Rút ngắn điểm đầu và cuối vào trong ô 20% để không che tâm quân cờ
         inset = sz * 0.20
         s = QPointF(p1.x() + ux * inset, p1.y() + uy * inset)
         e = QPointF(p2.x() - ux * inset, p2.y() - uy * inset)
@@ -370,9 +344,7 @@ class BoardWidget(QWidget):
         painter.setBrush(QBrush(CLR_ARROW))
         painter.drawPath(path)
 
-    # ── Vẽ tọa độ lồng trong ô rìa ───────────────────────────────────────────
     def _draw_coordinates(self, painter: QPainter) -> None:
-        """Vẽ a-h ở góc dưới-phải hàng cuối, 1-8 ở góc trên-trái cột đầu."""
         sz    = self._sq_size
         font  = QFont("Segoe UI", max(7, int(sz * 0.19)), QFont.Bold)
         painter.setFont(font)
@@ -383,7 +355,6 @@ class BoardWidget(QWidget):
             sq_col = i if not self._flip else 7 - i
             sq_row = i if not self._flip else 7 - i
 
-            # Chữ cái cột (a-h) ở góc dưới-phải ô hàng 1 (rank 0)
             sq_f = chess.square(sq_col, 0 if not self._flip else 7)
             bx, by = self._sq_to_xy(sq_f)
             is_light_f = (chess.square_file(sq_f) + chess.square_rank(sq_f)) % 2 == 1
@@ -393,7 +364,6 @@ class BoardWidget(QWidget):
                 Qt.AlignCenter, files[sq_col],
             )
 
-            # Chữ số hàng (1-8) ở góc trên-trái ô cột a (file 0)
             sq_r = chess.square(0 if not self._flip else 7, sq_row)
             lx, ly = self._sq_to_xy(sq_r)
             is_light_r = (chess.square_file(sq_r) + chess.square_rank(sq_r)) % 2 == 1
@@ -403,8 +373,7 @@ class BoardWidget(QWidget):
                 Qt.AlignCenter, ranks[sq_row],
             )
 
-    # ── Mouse events ──────────────────────────────────────────────────────────
-    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+    def mousePressEvent(self, event) -> None:
         if event.button() != Qt.LeftButton:
             return
         sq = self._xy_to_sq(event.position().x(), event.position().y())
@@ -420,13 +389,13 @@ class BoardWidget(QWidget):
             self._select(sq)
             self.update()
 
-    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
+    def mouseMoveEvent(self, event) -> None:
         if self._drag_sq is not None:
             self._dragging = True
             self._drag_pos = event.position()
             self.update()
 
-    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+    def mouseReleaseEvent(self, event) -> None:
         if event.button() != Qt.LeftButton:
             return
         to_sq = self._xy_to_sq(event.position().x(), event.position().y())

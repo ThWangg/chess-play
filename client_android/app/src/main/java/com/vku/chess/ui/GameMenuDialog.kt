@@ -44,7 +44,7 @@ data class GameConfig(
     val humanSide: Side = Side.WHITE,
     val timeSeconds: Int = 600,
     val playerName: String = "AndroidPlayer",
-    val roomAction: String = "create", // "create" | "join"
+    val roomAction: String = "create",
     val roomCode: String = ""
 )
 

@@ -1,6 +1,3 @@
-"""
-GameState: Trạng thái trung tâm của một ván đấu (3 chế độ: Tìm trận Online, Người vs Máy, Tự tạo bàn đấu).
-"""
 from __future__ import annotations
 
 import chess
@@ -18,7 +15,6 @@ class GameState:
         self.move_history: list[tuple[str, bool]] = []
         self.is_game_over: bool = False
 
-        # Trạng thái cho Online P2P (Người vs Người / Tự tạo bàn đấu)
         self.room_code: str = ""
         self.online_color: chess.Color = chess.WHITE
         self.opponent_name: str = ""

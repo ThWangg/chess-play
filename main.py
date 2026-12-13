@@ -1,7 +1,3 @@
-"""
-Entry point của ứng dụng Chess Desktop (Python + PySide6).
-Chạy: py -3 main.py
-"""
 import sys
 
 from PySide6.QtWidgets import QApplication

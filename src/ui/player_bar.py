@@ -1,6 +1,3 @@
-"""
-PlayerBar: Thanh thông tin người chơi trên/dưới bàn cờ (không emoji, có box Elo riêng giống timer).
-"""
 from __future__ import annotations
 
 import chess
@@ -53,7 +50,6 @@ class PlayerBar(QWidget):
         self._cap_lbl.setStyleSheet("color: #bababa; background: transparent;")
         layout.addWidget(self._cap_lbl, stretch=1)
 
-        # Box riêng cho Elo (kiểu hộp giống timer)
         self._elo_lbl = QLabel("Elo 1200")
         self._elo_lbl.setAlignment(Qt.AlignCenter)
         self._elo_lbl.setFixedWidth(84)
