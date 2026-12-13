@@ -4,14 +4,72 @@ Chạy: uvicorn server.main:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 import socketio
 
+from server import db
 from server.room_manager import Room, RoomManager
 
 sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
 fastapi_app = FastAPI(title="Chess Signaling Hub - VKU DACS4")
 manager = RoomManager()
+
+
+class AuthRequest(BaseModel):
+    username: str
+    password: str
+
+
+class GameRecordRequest(BaseModel):
+    white_player: str
+    black_player: str
+    winner: str       # "white" | "black" | "draw"
+    termination: str  # "Checkmate" | "Resign" | "Timeout" | "Draw"
+    mode: str = "online"
+    pgn: str = ""
+
+
+@fastapi_app.post("/api/register")
+async def api_register(req: AuthRequest) -> dict:
+    user, err = db.register_user(req.username, req.password)
+    if err or user is None:
+        raise HTTPException(status_code=400, detail=err)
+    return {"user": user}
+
+
+@fastapi_app.post("/api/login")
+async def api_login(req: AuthRequest) -> dict:
+    user, err = db.authenticate_user(req.username, req.password)
+    if err or user is None:
+        raise HTTPException(status_code=401, detail=err)
+    return {"user": user}
+
+
+@fastapi_app.get("/api/profile/{username}")
+async def api_profile(username: str) -> dict:
+    user = db.get_user(username)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+    games = db.get_user_games(username)
+    return {"user": user, "games": games}
+
+
+@fastapi_app.post("/api/games")
+async def api_save_game(req: GameRecordRequest) -> dict:
+    return db.save_game(
+        white_player=req.white_player,
+        black_player=req.black_player,
+        winner=req.winner,
+        termination=req.termination,
+        mode=req.mode,
+        pgn=req.pgn,
+    )
+
+
+@fastapi_app.get("/api/games/{username}")
+async def api_user_games(username: str) -> dict:
+    return {"games": db.get_user_games(username)}
 
 
 @fastapi_app.get("/health")
@@ -103,22 +161,6 @@ async def webrtc_signal(sid: str, data: dict) -> None:
     if not code:
         return
     await sio.emit("webrtc_signal", data, room=code, skip_sid=sid)
-
-
-@sio.event
-async def game_move(sid: str, data: dict) -> None:
-    code = (data or {}).get("room_code")
-    if not code:
-        return
-    await sio.emit("game_move", data, room=code, skip_sid=sid)
-
-
-@sio.event
-async def game_resign(sid: str, data: dict) -> None:
-    code = (data or {}).get("room_code")
-    if not code:
-        return
-    await sio.emit("game_resign", data, room=code, skip_sid=sid)
 
 
 app = socketio.ASGIApp(sio, other_asgi_app=fastapi_app)

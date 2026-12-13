@@ -7,3 +7,11 @@ env/
 venv/
 .idea/
 .vscode/
+.pytest_cache/
+local_history.json
+server/chess_app.db
+client_android/local.properties
+client_android/.gradle/
+client_android/build/
+client_android/app/build/
+

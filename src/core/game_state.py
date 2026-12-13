@@ -1,12 +1,10 @@
 """
-GameState: Trạng thái trung tâm của một ván đấu.
-Lưu: chế độ chơi, cấp độ AI, cấp độ thế cờ tàn, phe người chơi, lịch sử SAN.
-MainWindow đọc/ghi object này thay vì lưu state rải rác.
+GameState: Trạng thái trung tâm của một ván đấu (3 chế độ: Tìm trận Online, Người vs Máy, Tự tạo bàn đấu).
 """
 from __future__ import annotations
 
 import chess
-from .constants import GameMode, AiLevel, EndgameLevel
+from .constants import AiLevel, GameMode
 
 
 class GameState:
@@ -14,48 +12,33 @@ class GameState:
         self.reset()
 
     def reset(self) -> None:
-        """Khởi tạo / đặt lại một ván đấu mới."""
-        self.mode: str = GameMode.PVP
+        self.mode: str = GameMode.PVE
         self.ai_level: int = AiLevel.MEDIUM
         self.human_color: chess.Color = chess.WHITE
         self.move_history: list[tuple[str, bool]] = []
         self.is_game_over: bool = False
 
-        # Trạng thái cho chế độ Thế cờ tàn (Endgame)
-        self.endgame_level: int = EndgameLevel.MATE_1
-        self.puzzle_index: int = 0
-        self.moves_remaining: int = 1
-        self.solved_puzzles: set[str] = set()
-        self.puzzle_attempts: int = 0
-
-        # Trạng thái cho chế độ Online PvP
+        # Trạng thái cho Online P2P (Người vs Người / Tự tạo bàn đấu)
         self.room_code: str = ""
         self.online_color: chess.Color = chess.WHITE
         self.opponent_name: str = ""
 
-    # ── Helpers ───────────────────────────────────────────────────────────────
     @property
     def is_pve(self) -> bool:
         return self.mode == GameMode.PVE
 
     @property
-    def is_endgame(self) -> bool:
-        return self.mode == GameMode.ENDGAME
-
-    @property
     def is_online(self) -> bool:
-        return self.mode == GameMode.ONLINE
+        return self.mode in (GameMode.ONLINE_MATCH, GameMode.ONLINE_ROOM)
 
     def is_my_online_turn(self, board: chess.Board) -> bool:
         return self.is_online and board.turn == self.online_color and not self.is_game_over
 
     @property
     def ai_color(self) -> chess.Color:
-        """Màu của AI (ngược với người chơi) trong chế độ PvE."""
         return not self.human_color
 
     def is_ai_turn(self, board: chess.Board) -> bool:
-        """Kiểm tra có phải lượt của AI không (chỉ áp dụng PvE)."""
         return self.is_pve and board.turn == self.ai_color and not self.is_game_over
 
     def add_move(self, san: str, is_white: bool) -> None:
@@ -66,7 +49,6 @@ class GameState:
             self.move_history.pop()
 
     def undo_two_moves(self) -> None:
-        """Undo 2 nước (nước máy + nước người) trong chế độ PvE."""
         for _ in range(min(2, len(self.move_history))):
             self.move_history.pop()
 
@@ -75,14 +57,11 @@ class GameState:
         mode: str,
         ai_level: int = AiLevel.MEDIUM,
         human_color: chess.Color = chess.WHITE,
-        endgame_level: int = EndgameLevel.MATE_1,
     ) -> None:
         self.mode = mode
         self.ai_level = ai_level
         self.human_color = human_color
-        self.endgame_level = endgame_level
-        self.puzzle_index = 0
-        self.moves_remaining = endgame_level
-        self.puzzle_attempts = 0
+        self.room_code = ""
+        self.opponent_name = ""
         self.move_history.clear()
         self.is_game_over = False

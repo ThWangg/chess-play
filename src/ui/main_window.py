@@ -1,155 +1,375 @@
 """
-MainWindow: Cửa sổ chính của ứng dụng Chess Desktop.
-Điều phối BoardWidget, InfoPanel, GameMenuDialog, AIWorker và GameState.
+MainWindow: Giao diện chính phong cách Chess.com (Desktop Python PySide6, không emoji, ẩn Server URL).
+3 chế độ: Người vs Người (Tìm trận P2P), Người vs Máy (PvE), Tự tạo bàn đấu (Phòng bạn bè P2P).
 """
 from __future__ import annotations
 
 import chess
+import chess.pgn
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
+    QLabel,
     QMainWindow,
     QMessageBox,
+    QPushButton,
+    QStackedWidget,
     QStatusBar,
+    QVBoxLayout,
     QWidget,
 )
 
-from src.core.constants import AiLevel, EndgameLevel, GameMode
-from src.core.game_state import GameState
-from src.core.puzzles import (
-    find_defender_response,
-    find_forced_mate_move,
-    get_puzzles_by_level,
-)
 from src.ai.worker import AIWorker
+from src.core.constants import AiLevel, DEFAULT_SERVER_URL, GameMode
+from src.core.game_state import GameState
 from src.network.worker import NetworkWorker
 
+from .api_client import post_game_result
+from .auth_dialog import AuthDialog
 from .board_widget import BoardWidget
-from .info_panel import InfoPanel
 from .game_menu import GameMenuDialog
+from .info_panel import InfoPanel
+from .player_bar import PlayerBar
+from .profile_view import ProfileView
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("♟ Chess - VKU DACS4")
-        self.setMinimumSize(760, 560)
+        self.setWindowTitle("Chess - VKU")
+        self.setMinimumSize(940, 620)
 
-        self._state      = GameState()
-        self._worker:     AIWorker | None = None        # thread AI hiện tại
-        self._net_worker: NetworkWorker | None = None   # thread mạng Online hiện tại
+        self._state = GameState()
+        self._worker: AIWorker | None = None
+        self._net_worker: NetworkWorker | None = None
+
+        self._server_url: str = DEFAULT_SERVER_URL
+        self._user_profile: dict | None = None
+
+        self._time_limit_sec: int = 0
+        self._white_sec: int = 0
+        self._black_sec: int = 0
+        self._clock_timer = QTimer(self)
+        self._clock_timer.setInterval(1000)
+        self._clock_timer.timeout.connect(self._on_clock_tick)
 
         self._setup_ui()
         self._setup_shortcuts()
 
-    # ── UI setup ──────────────────────────────────────────────────────────────
     def _setup_ui(self) -> None:
         self.setStyleSheet("""
-            QMainWindow { background-color: #1a1a2e; }
-            QWidget#central { background-color: #1a1a2e; }
+            QMainWindow { background-color: #302e2b; }
+            QWidget#central { background-color: #302e2b; }
         """)
 
         central = QWidget()
         central.setObjectName("central")
         self.setCentralWidget(central)
 
-        layout = QHBoxLayout(central)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(20)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
+        # Left Sidebar (Chess.com style)
+        sidebar = QWidget()
+        sidebar.setFixedWidth(185)
+        sidebar.setStyleSheet("background-color: #21201d;")
+        sb_lay = QVBoxLayout(sidebar)
+        sb_lay.setContentsMargins(12, 16, 12, 16)
+        sb_lay.setSpacing(8)
+
+        brand = QLabel("CHESS VKU")
+        brand.setFont(QFont("Arial", 15, QFont.Bold))
+        brand.setStyleSheet("color: #81b64c; padding-bottom: 6px;")
+        brand.setAlignment(Qt.AlignCenter)
+        sb_lay.addWidget(brand)
+
+        _NAV_STYLE = """
+            QPushButton {
+                background-color: transparent;
+                color: #e6e6e6;
+                text-align: left;
+                padding: 10px 12px;
+                border: none;
+                border-radius: 6px;
+                font-size: 13px;
+                font-weight: bold;
+            }
+            QPushButton:hover { background-color: #302e2b; }
+        """
+        btn_play = QPushButton("Chơi cờ")
+        btn_play.setStyleSheet(_NAV_STYLE)
+        btn_play.clicked.connect(lambda: self._switch_page(0))
+        sb_lay.addWidget(btn_play)
+
+        btn_new_side = QPushButton("Chọn chế độ")
+        btn_new_side.setStyleSheet(_NAV_STYLE)
+        btn_new_side.clicked.connect(self._show_game_menu)
+        sb_lay.addWidget(btn_new_side)
+
+        btn_profile = QPushButton("Hồ sơ & Lịch sử")
+        btn_profile.setStyleSheet(_NAV_STYLE)
+        btn_profile.clicked.connect(self._open_profile)
+        sb_lay.addWidget(btn_profile)
+
+        sb_lay.addStretch()
+
+        self._acc_label = QLabel("Khách (Guest)")
+        self._acc_label.setFont(QFont("Arial", 11, QFont.Bold))
+        self._acc_label.setStyleSheet(
+            "color: #ffffff; background-color: #262421; padding: 8px; border-radius: 6px;"
+        )
+        self._acc_label.setWordWrap(True)
+        sb_lay.addWidget(self._acc_label)
+
+        self._btn_auth = QPushButton("Đăng nhập / Đăng ký")
+        self._btn_auth.setStyleSheet("""
+            QPushButton {
+                background-color: #81b64c; color: #ffffff;
+                border: none; border-radius: 6px; padding: 8px;
+                font-size: 12px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #95c95f; }
+        """)
+        self._btn_auth.clicked.connect(self._on_auth_clicked)
+        sb_lay.addWidget(self._btn_auth)
+
+        root.addWidget(sidebar)
+
+        # Stacked Pages (0 = Board, 1 = Profile)
+        self._stack = QStackedWidget()
+        root.addWidget(self._stack, stretch=1)
+
+        play_page = QWidget()
+        play_lay = QHBoxLayout(play_page)
+        play_lay.setContentsMargins(16, 14, 16, 14)
+        play_lay.setSpacing(16)
+
+        board_col = QVBoxLayout()
+        board_col.setSpacing(8)
+        self.top_bar = PlayerBar("Máy")
         self.board_widget = BoardWidget()
-        layout.addWidget(self.board_widget, stretch=1)
+        self.bottom_bar = PlayerBar("Bạn")
+        board_col.addWidget(self.top_bar)
+        board_col.addWidget(self.board_widget, stretch=1)
+        board_col.addWidget(self.bottom_bar)
+        play_lay.addLayout(board_col, stretch=1)
 
         self.info_panel = InfoPanel()
-        self.info_panel.setStyleSheet("""
-            QWidget {
-                background-color: #16213e;
-                color: #e0e0e0;
-                border-radius: 10px;
-            }
-        """)
-        layout.addWidget(self.info_panel)
+        self.info_panel.setStyleSheet(
+            "QWidget { background-color: #262421; color: #e6e6e6; border-radius: 10px; }"
+        )
+        play_lay.addWidget(self.info_panel)
+        self._stack.addWidget(play_page)
+
+        self._profile_view = ProfileView()
+        self._profile_view.back_to_board.connect(lambda: self._switch_page(0))
+        self._stack.addWidget(self._profile_view)
 
         self.status_bar = QStatusBar()
+        self.status_bar.setStyleSheet("background-color: #21201d; color: #bababa;")
         self.setStatusBar(self.status_bar)
-        self._update_status_bar()
+        self.status_bar.showMessage(
+            "Kéo-thả hoặc chạm để đi quân | Phím tắt: Ctrl+Z = Hoàn tác, F = Lật bàn, N = Ván mới"
+        )
 
-        # Kết nối signal
+        # Signals
         self.board_widget.move_made.connect(self._on_human_move)
         self.info_panel.new_game_clicked.connect(self._show_game_menu)
-        self.info_panel.flip_clicked.connect(self.board_widget.flip)
+        self.info_panel.flip_clicked.connect(self._flip_board)
         self.info_panel.undo_clicked.connect(self._undo)
+        self.info_panel.draw_clicked.connect(self._offer_draw)
         self.info_panel.resign_clicked.connect(self._resign)
-        self.info_panel.hint_clicked.connect(self._on_endgame_hint)
-        self.info_panel.next_puzzle_clicked.connect(self._next_endgame_puzzle)
+        self.info_panel.copy_room_clicked.connect(self._copy_room_code)
 
-        # Khởi tạo trạng thái ban đầu
-        self.info_panel.set_pvp_mode()
-        self.info_panel.update_state(self.board_widget.board)
+        # Mặc định khởi động vào Người vs Máy (Trung bình)
+        self._state.set_mode(GameMode.PVE, ai_level=AiLevel.MEDIUM, human_color=chess.WHITE)
+        self.board_widget.set_allowed_color(chess.WHITE)
+        self.info_panel.set_pve_mode(AiLevel.LABELS[AiLevel.MEDIUM])
+        self._refresh_bars_and_status()
 
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+Z"), self).activated.connect(self._undo)
-        QShortcut(QKeySequence("F"),      self).activated.connect(self.board_widget.flip)
-        QShortcut(QKeySequence("N"),      self).activated.connect(self._show_game_menu)
+        QShortcut(QKeySequence("F"), self).activated.connect(self._flip_board)
+        QShortcut(QKeySequence("N"), self).activated.connect(self._show_game_menu)
 
-    def _update_status_bar(self) -> None:
-        self.status_bar.showMessage(
-            "Kéo-thả quân cờ để di chuyển  |  "
-            "Phím tắt: Ctrl+Z = Hoàn tác,  F = Lật bàn,  N = Ván mới"
-        )
+    def _switch_page(self, idx: int) -> None:
+        self._stack.setCurrentIndex(idx)
 
-    # ── Game Menu ─────────────────────────────────────────────────────────────
-    def _show_game_menu(self) -> None:
-        """Hiện dialog chọn chế độ chơi."""
-        dlg = GameMenuDialog(self)
-        if dlg.exec() != GameMenuDialog.Accepted:
+    def _open_profile(self) -> None:
+        uname = self._user_profile["username"] if self._user_profile else None
+        self._profile_view.set_account(self._server_url, uname)
+        self._switch_page(1)
+
+    def _copy_room_code(self) -> None:
+        if self._state.room_code:
+            QApplication.clipboard().setText(self._state.room_code)
+            self.status_bar.showMessage(f"Đã sao chép mã phòng: {self._state.room_code}", 3000)
+
+    def _on_auth_clicked(self) -> None:
+        if self._user_profile is not None:
+            self._user_profile = None
+            self._acc_label.setText("Khách (Guest)")
+            self._btn_auth.setText("Đăng nhập / Đăng ký")
+            self._refresh_bars_and_status()
             return
 
-        self._cancel_worker()   # Dừng AI / Network thread cũ nếu đang chạy
+        dlg = AuthDialog(self._server_url, self)
+        if dlg.exec() == AuthDialog.Accepted and dlg.user_profile is not None:
+            self._user_profile = dlg.user_profile
+            u = dlg.user_profile
+            self._acc_label.setText(f"{u['username']}\nElo: {u['elo']}")
+            self._btn_auth.setText("Đăng xuất")
+            self._refresh_bars_and_status()
 
-        # Áp dụng cấu hình mới vào GameState
+    # ── Game Menu & Reset ─────────────────────────────────────────────────────
+    def _show_game_menu(self) -> None:
+        self._switch_page(0)
+        default_name = self._user_profile["username"] if self._user_profile else "Player"
+        dlg = GameMenuDialog(self, default_name=default_name)
+        if dlg.exec() != GameMenuDialog.Accepted:
+            return
+        self._start_new_from_menu(dlg)
+
+    def _start_new_from_menu(self, dlg: GameMenuDialog) -> None:
+        self._cancel_worker()
+        self._clock_timer.stop()
+
         self._state.set_mode(
-            mode          = dlg.selected_mode,
-            ai_level      = dlg.selected_level,
-            human_color   = dlg.human_color,
-            endgame_level = dlg.selected_endgame_level,
+            mode=dlg.selected_mode,
+            ai_level=dlg.selected_level,
+            human_color=dlg.human_color,
         )
+        self._time_limit_sec = dlg.time_seconds
+        self._white_sec = self._time_limit_sec
+        self._black_sec = self._time_limit_sec
 
-        # Reset bàn cờ và UI
         self.board_widget.reset()
+        self.board_widget.set_allowed_color(None)
+        self.board_widget.setEnabled(True)
         self.info_panel.clear_history()
 
         if self._state.is_pve:
             level_name = AiLevel.LABELS.get(self._state.ai_level, "")
             self.info_panel.set_pve_mode(level_name)
-            # Nếu người chơi cầm Đen → AI đi trước
+            self.board_widget.set_allowed_color(self._state.human_color)
             if self._state.human_color == chess.BLACK:
                 self.board_widget.flip()
                 self._trigger_ai()
-        elif self._state.is_endgame:
-            self._load_current_puzzle()
+            if self._time_limit_sec > 0:
+                self._clock_timer.start()
         elif self._state.is_online:
             self._start_online_game(dlg)
-        else:
-            self.info_panel.set_pvp_mode()
 
-        self.info_panel.update_state(self.board_widget.board)
+        self._refresh_bars_and_status()
+
+    def _restart_current_offline_game(self) -> None:
+        self._cancel_worker()
+        self._clock_timer.stop()
+        self._state.is_game_over = False
+        self._state.move_history.clear()
+        self._white_sec = self._time_limit_sec
+        self._black_sec = self._time_limit_sec
+
+        self.board_widget.reset()
+        self.board_widget.setEnabled(True)
+        self.info_panel.clear_history()
+
+        level_name = AiLevel.LABELS.get(self._state.ai_level, "")
+        self.info_panel.set_pve_mode(level_name)
+        self.board_widget.set_allowed_color(self._state.human_color)
+        if self._state.human_color == chess.BLACK and not self.board_widget._flip:
+            self.board_widget.flip()
+        if self._state.human_color == chess.BLACK:
+            self._trigger_ai()
+        if self._time_limit_sec > 0:
+            self._clock_timer.start()
+        self._refresh_bars_and_status()
+
+    # ── Clocks & PlayerBars ───────────────────────────────────────────────────
+    def _on_clock_tick(self) -> None:
+        if self._state.is_game_over or self._time_limit_sec <= 0:
+            self._clock_timer.stop()
+            return
+        if self._state.is_online and not self._state.room_code:
+            return
+        board = self.board_widget.board
+        if board.turn == chess.WHITE:
+            self._white_sec = max(0, self._white_sec - 1)
+            if self._white_sec == 0:
+                self._handle_timeout(winner="black")
+                return
+        else:
+            self._black_sec = max(0, self._black_sec - 1)
+            if self._black_sec == 0:
+                self._handle_timeout(winner="white")
+                return
+        self._refresh_bars_and_status()
+
+    def _handle_timeout(self, winner: str) -> None:
+        self._clock_timer.stop()
+        self._cancel_worker()
+        self._state.is_game_over = True
+        self.board_widget.setEnabled(False)
+        w_text = "Trắng thắng" if winner == "white" else "Đen thắng"
+        self._record_finished_game(winner, "Timeout")
+        self._present_end_dialog("Hết giờ!", f"{w_text} do đối thủ hết thời gian.")
+
+    def _flip_board(self) -> None:
+        self.board_widget.flip()
+        self._refresh_bars_and_status()
+
+    def _get_player_names(self) -> tuple[str, int | None, str, int | None]:
+        my_name = self._user_profile["username"] if self._user_profile else "Bạn"
+        my_elo = self._user_profile["elo"] if self._user_profile else None
+        if self._state.is_pve:
+            lvl_name = AiLevel.LABELS.get(self._state.ai_level, "Máy")
+            if self._state.human_color == chess.WHITE:
+                return my_name, my_elo, f"Bot ({lvl_name})", None
+            return f"Bot ({lvl_name})", None, my_name, my_elo
+        opp = self._state.opponent_name or "Đối thủ"
+        if self._state.online_color == chess.WHITE:
+            return my_name, my_elo, opp, None
+        return opp, None, my_name, my_elo
+
+    def _refresh_bars_and_status(self) -> None:
+        board = self.board_widget.board
+        self.info_panel.update_state(board)
+
+        w_name, w_elo, b_name, b_elo = self._get_player_names()
+        flipped = self.board_widget._flip
+        w_active = (not self._state.is_game_over) and (board.turn == chess.WHITE)
+        b_active = (not self._state.is_game_over) and (board.turn == chess.BLACK)
+
+        w_clock = self._white_sec if self._time_limit_sec > 0 else None
+        b_clock = self._black_sec if self._time_limit_sec > 0 else None
+
+        if not flipped:
+            self.top_bar.set_player(b_name, b_elo)
+            self.top_bar.update_captured(board, chess.BLACK)
+            self.top_bar.set_clock(b_clock, b_active)
+
+            self.bottom_bar.set_player(w_name, w_elo)
+            self.bottom_bar.update_captured(board, chess.WHITE)
+            self.bottom_bar.set_clock(w_clock, w_active)
+        else:
+            self.top_bar.set_player(w_name, w_elo)
+            self.top_bar.update_captured(board, chess.WHITE)
+            self.top_bar.set_clock(w_clock, w_active)
+
+            self.bottom_bar.set_player(b_name, b_elo)
+            self.bottom_bar.update_captured(board, chess.BLACK)
+            self.bottom_bar.set_clock(b_clock, b_active)
 
     # ── Người chơi đi ────────────────────────────────────────────────────────
     def _on_human_move(self, move: chess.Move) -> None:
-        """Nhận signal từ BoardWidget sau khi người chơi kéo thả xong."""
         board = self.board_widget.board
-
-        # Lấy SAN (board đã push rồi)
         san_str = self._get_san(board, move)
-        is_white = (board.turn == chess.BLACK)   # sau push turn đã đổi
+        is_white = board.turn == chess.BLACK
         self.info_panel.add_move(san_str, board.fullmove_number, is_white)
-        self.info_panel.update_state(board)
-
-        if self._state.is_endgame:
-            self._handle_endgame_move(board)
-            return
+        self._refresh_bars_and_status()
 
         if self._state.is_online and self._net_worker:
             self._net_worker.send_move(move.uci())
@@ -158,27 +378,35 @@ class MainWindow(QMainWindow):
             self._show_game_over(board)
             return
 
-        # Nếu PvE và đến lượt AI → kích hoạt worker
         if self._state.is_ai_turn(board):
             self._trigger_ai()
 
-    # ── Đánh trực tuyến (Online PvP) ──────────────────────────────────────────
+    # ── Online Pure P2P (Người vs Người / Tự tạo bàn đấu) ────────────────────
     def _start_online_game(self, dlg: GameMenuDialog) -> None:
         self.board_widget.setEnabled(False)
-        self.info_panel.set_online_waiting("🔄 Đang kết nối máy chủ...")
+        msg = "Đang tìm đối thủ ngẫu nhiên..." if dlg.online_action == "quick" else "Đang kết nối máy chủ..."
+        self.info_panel.set_online_waiting(msg)
 
         self._net_worker = NetworkWorker(
-            server_url  = dlg.online_server_url,
-            action      = dlg.online_action,
-            player_name = dlg.online_player_name,
-            room_code   = dlg.online_room_code,
-            parent      = self,
+            server_url=dlg.online_server_url,
+            action=dlg.online_action,
+            player_name=dlg.online_player_name,
+            room_code=dlg.online_room_code,
+            parent=self,
         )
         self._net_worker.room_created.connect(self._on_online_room_created)
-        self._net_worker.queue_waiting.connect(self.info_panel.set_online_waiting)
+        self._net_worker.queue_waiting.connect(lambda t: self.info_panel.set_online_waiting(t, show_copy=False))
         self._net_worker.match_found.connect(self._on_online_match_found)
+        self._net_worker.p2p_ready.connect(self._on_online_p2p_ready)
         self._net_worker.opponent_move.connect(self._on_online_opponent_move)
         self._net_worker.opponent_resigned.connect(self._on_online_opponent_resigned)
+        self._net_worker.draw_offered.connect(self._on_online_draw_offered)
+        self._net_worker.draw_accepted.connect(self._on_online_draw_accepted)
+        self._net_worker.draw_declined.connect(
+            lambda: self.info_panel.set_ai_status("Đối thủ đã từ chối cầu hòa.")
+        )
+        self._net_worker.rematch_offered.connect(self._on_online_rematch_offered)
+        self._net_worker.rematch_accepted.connect(self._reset_online_rematch)
         self._net_worker.opponent_left.connect(self._on_online_opponent_left)
         self._net_worker.transport_changed.connect(self._on_online_transport_changed)
         self._net_worker.error_occurred.connect(self._on_online_error)
@@ -187,7 +415,8 @@ class MainWindow(QMainWindow):
     def _on_online_room_created(self, room_code: str) -> None:
         self._state.room_code = room_code
         self.info_panel.set_online_waiting(
-            f"🏠 Mã phòng: {room_code}\nChia sẻ mã này để đối thủ vào!"
+            f"Mã phòng: {room_code}\nGửi mã này cho bạn bè để vào bàn.",
+            show_copy=True,
         )
 
     def _on_online_match_found(self, room_code: str, color_str: str, opponent_name: str) -> None:
@@ -195,15 +424,23 @@ class MainWindow(QMainWindow):
         self._state.room_code = room_code
         self._state.online_color = my_color
         self._state.opponent_name = opponent_name
+        self._state.is_game_over = False
 
         self.board_widget.reset()
         self.board_widget.set_allowed_color(my_color)
-        if my_color == chess.BLACK:
+        if my_color == chess.BLACK and not self.board_widget._flip:
             self.board_widget.flip()
-        self.board_widget.setEnabled(True)
+        self.board_widget.setEnabled(False)
         self.info_panel.clear_history()
         self.info_panel.set_online_mode(room_code, opponent_name, my_color)
-        self.info_panel.update_state(self.board_widget.board)
+        self._refresh_bars_and_status()
+
+    def _on_online_p2p_ready(self) -> None:
+        if not self._state.is_online:
+            return
+        self.board_widget.setEnabled(True)
+        if self._time_limit_sec > 0:
+            self._clock_timer.start()
 
     def _on_online_opponent_move(self, uci: str) -> None:
         if not self._state.is_online:
@@ -218,198 +455,116 @@ class MainWindow(QMainWindow):
 
         san_str = board.san(move)
         self.board_widget.apply_move(move)
-        is_white = (board.turn == chess.BLACK)
+        is_white = board.turn == chess.BLACK
         self.info_panel.add_move(san_str, board.fullmove_number, is_white)
-        self.info_panel.update_state(board)
+        self._refresh_bars_and_status()
 
         if board.is_game_over():
             self._show_game_over(board)
 
     def _on_online_transport_changed(self, transport: str) -> None:
         if self._state.is_online and self._state.room_code:
-            self.info_panel.set_ai_status(f"🔗 Kênh: {transport}")
+            self.info_panel.set_ai_status(f"Kênh: {transport}")
+
+    def _on_online_draw_offered(self) -> None:
+        if not self._state.is_online or self._state.is_game_over:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Lời đề nghị hòa cờ",
+            f"Đối thủ ({self._state.opponent_name}) xin cầu hòa. Bạn đồng ý không?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        accept = reply == QMessageBox.Yes
+        if self._net_worker:
+            self._net_worker.send_draw_response(accept)
+        if accept:
+            self._on_online_draw_accepted()
+
+    def _on_online_draw_accepted(self) -> None:
+        self._clock_timer.stop()
+        self._state.is_game_over = True
+        self.board_widget.setEnabled(False)
+        self._record_finished_game("draw", "Draw by agreement")
+        self._present_end_dialog("Hòa cờ", "Hai bên đã đồng ý hòa cờ.")
+
+    def _on_online_rematch_offered(self) -> None:
+        if not self._state.is_online:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Đề nghị tái đấu",
+            f"Đối thủ ({self._state.opponent_name}) muốn chơi ván mới. Đồng ý?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if reply == QMessageBox.Yes and self._net_worker:
+            self._net_worker.send_rematch_accept()
+            self._reset_online_rematch()
+
+    def _reset_online_rematch(self) -> None:
+        self._clock_timer.stop()
+        self._state.online_color = not self._state.online_color
+        self._state.is_game_over = False
+        self._white_sec = self._time_limit_sec
+        self._black_sec = self._time_limit_sec
+        self.board_widget.reset()
+        self.board_widget.set_allowed_color(self._state.online_color)
+        if (self._state.online_color == chess.BLACK) != self.board_widget._flip:
+            self.board_widget.flip()
+        self.board_widget.setEnabled(True)
+        self.info_panel.clear_history()
+        self.info_panel.set_online_mode(
+            self._state.room_code, self._state.opponent_name, self._state.online_color, "WebRTC P2P Direct"
+        )
+        if self._time_limit_sec > 0:
+            self._clock_timer.start()
+        self._refresh_bars_and_status()
 
     def _on_online_opponent_resigned(self) -> None:
         if not self._state.is_online:
             return
+        self._clock_timer.stop()
         self.board_widget.setEnabled(False)
         self._state.is_game_over = True
-        QMessageBox.information(
-            self, "Chiến thắng!",
-            f"🏳 Đối thủ ({self._state.opponent_name}) đã đầu hàng.\nBạn thắng!",
+        winner = "white" if self._state.online_color == chess.WHITE else "black"
+        self._record_finished_game(winner, "Resign")
+        self._present_end_dialog(
+            "Chiến thắng!",
+            f"Đối thủ ({self._state.opponent_name}) đã đầu hàng. Bạn thắng.",
         )
 
     def _on_online_opponent_left(self, reason: str) -> None:
         if not self._state.is_online:
             return
+        self._clock_timer.stop()
         self.board_widget.setEnabled(False)
-        self.info_panel.set_ai_status(f"⚠️ {reason}")
-        QMessageBox.information(self, "Ngắt kết nối", reason)
+        self._state.is_game_over = True
+        self.info_panel.set_ai_status(reason)
+        self._present_end_dialog("Ngắt kết nối", reason)
 
     def _on_online_error(self, message: str) -> None:
         self._cancel_worker()
-        self._state.set_mode(GameMode.PVP)
+        self._clock_timer.stop()
+        self._state.set_mode(GameMode.PVE, ai_level=AiLevel.MEDIUM, human_color=chess.WHITE)
         self.board_widget.reset()
+        self.board_widget.set_allowed_color(chess.WHITE)
         self.board_widget.setEnabled(True)
-        self.info_panel.set_pvp_mode()
+        self.info_panel.set_pve_mode(AiLevel.LABELS[AiLevel.MEDIUM])
+        self._refresh_bars_and_status()
         QMessageBox.warning(self, "Lỗi kết nối Online", message)
-
-    # ── Thế cờ tàn (Mate in 1–4) ──────────────────────────────────────────────
-    def _load_current_puzzle(self) -> None:
-        """Nạp thế cờ tàn hiện tại lên bàn cờ."""
-        puzzles = get_puzzles_by_level(self._state.endgame_level)
-        if not puzzles:
-            return
-        idx = self._state.puzzle_index % len(puzzles)
-        self._state.puzzle_index = idx
-        puzzle = puzzles[idx]
-        self._state.moves_remaining = puzzle.level
-
-        # Xoay bàn cờ theo phe đi trước
-        temp_board = chess.Board(puzzle.fen)
-        flip = (temp_board.turn == chess.BLACK)
-
-        self.board_widget.setEnabled(True)
-        self.board_widget.load_fen(puzzle.fen, flip=flip)
-        self.info_panel.clear_history()
-
-        level_name = EndgameLevel.LABELS.get(self._state.endgame_level, "")
-        self.info_panel.set_endgame_mode(
-            level_name=level_name,
-            puzzle_title=puzzle.title,
-            current=idx + 1,
-            total=len(puzzles),
-            moves_left=puzzle.level,
-        )
-        self.info_panel.update_state(self.board_widget.board)
-
-    def _handle_endgame_move(self, board: chess.Board) -> None:
-        """
-        Cho phép người chơi đi hết số nước quy định (N nước).
-        - Nếu chiếu hết trong <= N nước -> Thắng.
-        - Nếu hết N/N nước (hoặc hòa/hết nước) mà chưa chiếu hết -> Reset bàn cờ lại từ đầu.
-        """
-        puzzles = get_puzzles_by_level(self._state.endgame_level)
-        puzzle = puzzles[self._state.puzzle_index]
-        total_moves = puzzle.level
-
-        if board.is_checkmate():
-            self._state.solved_puzzles.add(puzzle.id)
-            used = total_moves - self._state.moves_remaining + 1
-            self.info_panel.set_endgame_status(
-                f"✅ Chính xác! Chiếu hết sau {used}/{total_moves} nước!\n{puzzle.title}",
-                is_success=True,
-            )
-            box = QMessageBox(self)
-            box.setWindowTitle("Chúc mừng!")
-            box.setText(f"✅ Chiếu hết chính xác ({used}/{total_moves} nước)!\nThế cờ: {puzzle.title}")
-            btn_next = box.addButton("Bài tiếp theo", QMessageBox.AcceptRole)
-            box.addButton("Ở lại", QMessageBox.RejectRole)
-            box.exec()
-            if box.clickedButton() == btn_next:
-                self._next_endgame_puzzle()
-            return
-
-        self._state.moves_remaining -= 1
-        used = total_moves - self._state.moves_remaining
-
-        if self._state.moves_remaining <= 0 or board.is_game_over():
-            self._state.puzzle_attempts += 1
-            self.board_widget.setEnabled(False)
-            self.info_panel.set_endgame_status(
-                f"❌ Đã đi hết {used}/{total_moves} nước nhưng chưa chiếu hết! Đang đặt lại bàn cờ...",
-                is_error=True,
-            )
-            QTimer.singleShot(900, self._reset_endgame_puzzle)
-            return
-
-        # Vẫn còn lượt -> Đối thủ phản công/chống đỡ
-        self.board_widget.setEnabled(False)
-        self.info_panel.set_endgame_status(
-            f"Đã đi {used}/{total_moves} nước. Đối thủ đang suy nghĩ...",
-        )
-        QTimer.singleShot(350, self._play_endgame_defender)
-
-    def _play_endgame_defender(self) -> None:
-        """Máy đi nước chống đỡ tốt nhất trong thế cờ tàn."""
-        if not self._state.is_endgame:
-            return
-        board = self.board_widget.board
-        if board.is_game_over():
-            self._reset_endgame_puzzle()
-            return
-
-        resp = find_defender_response(board.copy(), self._state.moves_remaining)
-        if resp and resp in board.legal_moves:
-            san_str = board.san(resp)
-            self.board_widget.apply_move(resp)
-            is_white = (board.turn == chess.BLACK)
-            self.info_panel.add_move(san_str, board.fullmove_number, is_white)
-            self.info_panel.update_state(board)
-
-        if board.is_game_over() and not board.is_checkmate():
-            self.board_widget.setEnabled(False)
-            self.info_panel.set_endgame_status(
-                "❌ Ván cờ kết thúc (Hòa/Bị chiếu bí)! Đang đặt lại bàn cờ...",
-                is_error=True,
-            )
-            QTimer.singleShot(900, self._reset_endgame_puzzle)
-            return
-
-        self.board_widget.setEnabled(True)
-        puzzles = get_puzzles_by_level(self._state.endgame_level)
-        puzzle = puzzles[self._state.puzzle_index]
-        used = puzzle.level - self._state.moves_remaining
-        self.info_panel.set_endgame_status(
-            f"🎯 {puzzle.title}\nĐã đi {used}/{puzzle.level} — Còn {self._state.moves_remaining} nước!"
-        )
-
-    def _reset_endgame_puzzle(self) -> None:
-        """Đặt lại toàn bộ thế cờ tàn về trạng thái ban đầu khi hết nước mà chưa chiếu hết."""
-        if not self._state.is_endgame:
-            return
-        self._load_current_puzzle()
-        puzzles = get_puzzles_by_level(self._state.endgame_level)
-        puzzle = puzzles[self._state.puzzle_index]
-        self.info_panel.set_endgame_status(
-            f"🔄 Đã đặt lại! Hãy thử lại ({puzzle.level} nước)\n🎯 {puzzle.title}",
-            is_error=True,
-        )
-
-    def _on_endgame_hint(self) -> None:
-        """Hiển thị gợi ý quân cờ cần đi và mô tả đòn đánh."""
-        if not self._state.is_endgame:
-            return
-        puzzles = get_puzzles_by_level(self._state.endgame_level)
-        puzzle = puzzles[self._state.puzzle_index]
-        mate_move = find_forced_mate_move(
-            self.board_widget.board.copy(),
-            self._state.moves_remaining,
-        )
-        if mate_move:
-            self.board_widget.show_hint(mate_move.from_square)
-        self.info_panel.set_endgame_status(f"💡 Gợi ý: {puzzle.hint}")
-
-    def _next_endgame_puzzle(self) -> None:
-        """Chuyển sang thế cờ tiếp theo trong cấp độ."""
-        if not self._state.is_endgame:
-            return
-        puzzles = get_puzzles_by_level(self._state.endgame_level)
-        self._state.puzzle_index = (self._state.puzzle_index + 1) % len(puzzles)
-        self._load_current_puzzle()
 
     # ── AI Worker ─────────────────────────────────────────────────────────────
     def _trigger_ai(self) -> None:
-        """Khởi động AIWorker trong thread riêng."""
         self._cancel_worker()
-
         self.board_widget.setEnabled(False)
         self.info_panel.set_board_locked(True)
 
         self._worker = AIWorker(
-            board = self.board_widget.board,
-            level = self._state.ai_level,
-            parent= self,
+            board=self.board_widget.board,
+            level=self._state.ai_level,
+            parent=self,
         )
         self._worker.status_update.connect(self.info_panel.set_ai_status)
         self._worker.move_ready.connect(self._on_ai_move)
@@ -417,32 +572,25 @@ class MainWindow(QMainWindow):
         self._worker.start()
 
     def _on_ai_move(self, move: chess.Move) -> None:
-        """Nhận nước đi từ AI worker và áp dụng lên bàn cờ."""
         board = self.board_widget.board
         if move not in board.legal_moves:
             return
-
-        # Lấy SAN trước khi push
         san_str = board.san(move)
-
-        self.board_widget.apply_move(move)   # BoardWidget push + repaint
+        self.board_widget.apply_move(move)
         board = self.board_widget.board
-
-        is_white = (board.turn == chess.BLACK)
+        is_white = board.turn == chess.BLACK
         self.info_panel.add_move(san_str, board.fullmove_number, is_white)
-        self.info_panel.update_state(board)
+        self._refresh_bars_and_status()
 
         if board.is_game_over():
             self._show_game_over(board)
 
     def _on_ai_done(self) -> None:
-        """Gọi khi AI thread kết thúc — mở khoá bàn cờ."""
         self.board_widget.setEnabled(True)
         self.info_panel.set_board_locked(False)
         self._worker = None
 
     def _cancel_worker(self) -> None:
-        """Dừng AI worker và Network worker hiện tại (nếu có)."""
         if self._worker and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait(500)
@@ -454,93 +602,130 @@ class MainWindow(QMainWindow):
                 self._net_worker.wait(800)
             self._net_worker = None
 
-    # ── Undo ─────────────────────────────────────────────────────────────────
+    # ── Undo / Draw / Resign / Game Over ─────────────────────────────────────
     def _undo(self) -> None:
-        """
-        PvP: Lùi 1 nước.
-        PvE: Lùi 2 nước (nước máy + nước người) để trả lại đúng lượt.
-        """
-        if self._state.is_online:
-            return   # Không hoàn tác khi đánh trực tuyến
-
-        if self._state.is_endgame:
-            self._load_current_puzzle()
+        if self._state.is_online or self._state.is_game_over:
+            return
+        if self._state.is_pve and self._worker and self._worker.isRunning():
             return
 
-        if self._state.is_pve and self._worker and self._worker.isRunning():
-            return   # Không undo khi AI đang tính
-
         board = self.board_widget.board
-        steps = 2 if self._state.is_pve else 1
-
-        for _ in range(steps):
+        for _ in range(2):
             if not board.move_stack:
                 break
             board.pop()
             self.info_panel.pop_last_move()
 
-        self.board_widget._selected   = None
+        self.board_widget._selected = None
         self.board_widget._legal_dsts = set()
-        self.board_widget._last_move  = board.peek() if board.move_stack else None
+        self.board_widget._last_move = board.peek() if board.move_stack else None
         self.board_widget.update()
-        self.info_panel.update_state(board)
+        self._refresh_bars_and_status()
+        self.info_panel.set_ai_status("Máy sẵn sàng")
 
-        if self._state.is_pve:
-            self.info_panel.set_ai_status("🤖 Máy sẵn sàng")
+    def _offer_draw(self) -> None:
+        if self._state.is_game_over or not self._state.is_online or not self._net_worker:
+            return
+        self._net_worker.send_draw_offer()
+        self.info_panel.set_ai_status("Đã gửi lời đề nghị hòa cờ tới đối thủ.")
 
-    # ── Resign ────────────────────────────────────────────────────────────────
     def _resign(self) -> None:
+        if self._state.is_game_over:
+            self._restart_current_offline_game()
+            return
         reply = QMessageBox.question(
-            self, "Đầu hàng",
-            "Bạn chắc chắn muốn đầu hàng?",
+            self,
+            "Đầu hàng",
+            "Bạn chắc chắn muốn đầu hàng và kết thúc ván đấu này?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
 
+        self._clock_timer.stop()
+        self._state.is_game_over = True
+        self.board_widget.setEnabled(False)
+
         if self._state.is_online and self._net_worker:
             self._net_worker.send_resign()
-            self.board_widget.setEnabled(False)
-            self._state.is_game_over = True
-            QMessageBox.information(self, "Đầu hàng", "🏳 Bạn đã đầu hàng.")
+            winner = "black" if self._state.online_color == chess.WHITE else "white"
+            opp_side = "Đen" if winner == "black" else "Trắng"
+            self._record_finished_game(winner, "Resign")
+            self._present_end_dialog("Đầu hàng", f"Bạn đã đầu hàng. {opp_side} thắng.")
             return
 
-        self._cancel_worker()
-        human  = self._state.human_color
-        winner = "⬛ Đen (Máy)" if human == chess.WHITE else "⬜ Trắng (Máy)"
-        box = QMessageBox(self)
-        box.setWindowTitle("Đầu hàng")
-        box.setText(f"🏳 Bạn đã đầu hàng.\n{winner} thắng!")
-        box.setStandardButtons(QMessageBox.Ok)
-        box.exec()
+        if self._worker and self._worker.isRunning():
+            self._worker.cancel()
+            self._worker.wait(500)
+        self._worker = None
+        winner = "black" if self._state.human_color == chess.WHITE else "white"
+        opp_side = "Đen (Máy)" if winner == "black" else "Trắng (Máy)"
+        self._record_finished_game(winner, "Resign")
+        self._present_end_dialog("Đầu hàng", f"Bạn đã đầu hàng. {opp_side} thắng.")
 
-    # ── Game Over ─────────────────────────────────────────────────────────────
     def _show_game_over(self, board: chess.Board) -> None:
-        self._cancel_worker()
+        self._clock_timer.stop()
+        if not self._state.is_online:
+            self._cancel_worker()
+        self._state.is_game_over = True
+        self.board_widget.setEnabled(False)
+
         outcome = board.outcome()
         if outcome:
             term = outcome.termination.name.replace("_", " ").title()
             if outcome.winner is chess.WHITE:
-                msg = f"⬜ Trắng thắng!\n({term})"
+                winner = "white"
+                msg = f"Trắng thắng! ({term})"
             elif outcome.winner is chess.BLACK:
-                msg = f"⬛ Đen thắng!\n({term})"
+                winner = "black"
+                msg = f"Đen thắng! ({term})"
             else:
-                msg = f"🤝 Hòa cờ!\n({term})"
+                winner = "draw"
+                msg = f"Hòa cờ! ({term})"
         else:
+            term = "Finished"
+            winner = "draw"
             msg = f"Kết quả: {board.result()}"
 
+        self._record_finished_game(winner, term)
+        self._present_end_dialog("Kết thúc ván đấu", msg)
+
+    def _present_end_dialog(self, title: str, message: str) -> None:
         box = QMessageBox(self)
-        box.setWindowTitle("Kết thúc ván đấu")
-        box.setText(msg)
-        box.setStandardButtons(QMessageBox.Ok)
-        box.button(QMessageBox.Ok).setText("Đóng")
+        box.setWindowTitle(title)
+        box.setText(message)
+        replay_label = "Đề nghị tái đấu" if self._state.is_online else "Chơi lại (Bàn mới)"
+        btn_replay = box.addButton(replay_label, QMessageBox.AcceptRole)
+        btn_menu = box.addButton("Chọn chế độ khác", QMessageBox.ActionRole)
+        box.addButton("Đóng", QMessageBox.RejectRole)
         box.exec()
 
-    # ── Helpers ───────────────────────────────────────────────────────────────
+        clicked = box.clickedButton()
+        if clicked == btn_replay:
+            if self._state.is_online and self._net_worker:
+                self._net_worker.send_rematch_offer()
+                self.info_panel.set_ai_status("Đã gửi lời đề nghị tái đấu...")
+            else:
+                self._restart_current_offline_game()
+        elif clicked == btn_menu:
+            self._show_game_menu()
+
+    def _record_finished_game(self, winner: str, termination: str) -> None:
+        w_name, _, b_name, _ = self._get_player_names()
+        game = chess.pgn.Game.from_board(self.board_widget.board)
+        post_game_result(
+            server_url=self._server_url,
+            white_player=w_name,
+            black_player=b_name,
+            winner=winner,
+            termination=termination,
+            mode=self._state.mode,
+            pgn=str(game),
+        )
+
     @staticmethod
     def _get_san(board: chess.Board, move: chess.Move) -> str:
-        """Lấy SAN an toàn (board đã push rồi)."""
         try:
             tmp = board.copy()
             tmp.pop()
@@ -549,5 +734,6 @@ class MainWindow(QMainWindow):
             return move.uci()
 
     def closeEvent(self, event) -> None:
+        self._clock_timer.stop()
         self._cancel_worker()
         super().closeEvent(event)

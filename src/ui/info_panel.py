@@ -1,9 +1,5 @@
 """
-Panel thông tin & điều khiển bên phải bàn cờ:
-- Lượt đi, trạng thái ván đấu
-- Trạng thái AI (khi PvE)
-- Lịch sử nước đi (SAN notation)
-- Nút: Ván mới, Lật bàn, Hoàn tác, Đầu hàng
+InfoPanel: Panel điều khiển bên phải bàn cờ (chuẩn Chess.com, 3 chế độ, bảng 2 cột, không emoji).
 """
 from __future__ import annotations
 
@@ -13,34 +9,35 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QListWidget,
     QPushButton,
     QSizePolicy,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 
 class InfoPanel(QWidget):
-    """Panel thông tin bên phải bàn cờ."""
-
-    new_game_clicked     = Signal()
-    flip_clicked         = Signal()
-    undo_clicked         = Signal()
-    resign_clicked       = Signal()
-    hint_clicked         = Signal()
-    next_puzzle_clicked  = Signal()
+    new_game_clicked  = Signal()
+    flip_clicked      = Signal()
+    undo_clicked      = Signal()
+    draw_clicked      = Signal()
+    resign_clicked    = Signal()
+    copy_room_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setFixedWidth(240)
+        self.setFixedWidth(260)
         self._setup_ui()
 
     def _sep(self) -> QFrame:
         f = QFrame()
         f.setFrameShape(QFrame.HLine)
         f.setFrameShadow(QFrame.Sunken)
+        f.setStyleSheet("background-color: #3c3a37;")
         return f
 
     def _setup_ui(self) -> None:
@@ -48,182 +45,164 @@ class InfoPanel(QWidget):
         root.setSpacing(8)
         root.setContentsMargins(12, 12, 12, 12)
 
-        # ── Tiêu đề ──────────────────────────────────────────────────────────
-        title = QLabel("♟ Cờ Vua")
-        title.setAlignment(Qt.AlignCenter)
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        root.addWidget(title)
-        root.addWidget(self._sep())
-
-        # ── Chế độ chơi (label) ──────────────────────────────────────────────
-        self._mode_label = QLabel("Chế độ: Người vs Người")
+        self._mode_label = QLabel("Người vs Máy")
         self._mode_label.setAlignment(Qt.AlignCenter)
-        self._mode_label.setFont(QFont("Arial", 10))
-        self._mode_label.setStyleSheet("color: #95a5a6;")
+        self._mode_label.setFont(QFont("Arial", 10, QFont.Bold))
+        self._mode_label.setStyleSheet("color: #bababa; background: transparent;")
+        self._mode_label.setWordWrap(True)
         root.addWidget(self._mode_label)
 
-        # ── Lượt đi ──────────────────────────────────────────────────────────
-        self._turn_label = QLabel("Lượt: ⬜ Trắng")
+        self._turn_label = QLabel("Lượt: Trắng")
         self._turn_label.setAlignment(Qt.AlignCenter)
         self._turn_label.setFont(QFont("Arial", 12, QFont.Bold))
+        self._turn_label.setStyleSheet("color: #ffffff; background: transparent;")
         root.addWidget(self._turn_label)
 
-        # ── Trạng thái ván (chiếu, hòa...) ──────────────────────────────────
         self._status_label = QLabel("")
         self._status_label.setAlignment(Qt.AlignCenter)
-        self._status_label.setFont(QFont("Arial", 11))
-        self._status_label.setStyleSheet("color: #e74c3c; font-weight: bold;")
+        self._status_label.setFont(QFont("Arial", 10, QFont.Bold))
+        self._status_label.setStyleSheet("color: #e74c3c; background: transparent;")
         self._status_label.setWordWrap(True)
         root.addWidget(self._status_label)
 
-        # ── AI status (ẩn khi PvP) ───────────────────────────────────────────
-        self._ai_label = QLabel("")
-        self._ai_label.setAlignment(Qt.AlignCenter)
-        self._ai_label.setFont(QFont("Arial", 10))
-        self._ai_label.setStyleSheet(
-            "color: #3498db; font-style: italic; padding: 4px;"
-            "background: #0d1b2a; border-radius: 4px;"
+        self._sub_label = QLabel("")
+        self._sub_label.setAlignment(Qt.AlignCenter)
+        self._sub_label.setFont(QFont("Arial", 10))
+        self._sub_label.setStyleSheet(
+            "color: #81b64c; padding: 6px; background: #1e1d1a; border-radius: 5px;"
         )
-        self._ai_label.setWordWrap(True)
-        self._ai_label.setVisible(False)
-        root.addWidget(self._ai_label)
+        self._sub_label.setWordWrap(True)
+        self._sub_label.setVisible(False)
+        root.addWidget(self._sub_label)
+
+        self._btn_copy_room = QPushButton("Sao chép mã phòng")
+        self._btn_copy_room.setStyleSheet("""
+            QPushButton {
+                background-color: #2980b9; color: #ffffff;
+                border: none; border-radius: 5px;
+                padding: 6px; font-size: 12px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #3498db; }
+        """)
+        self._btn_copy_room.clicked.connect(self.copy_room_clicked)
+        self._btn_copy_room.setVisible(False)
+        root.addWidget(self._btn_copy_room)
 
         root.addWidget(self._sep())
 
-        # ── Lịch sử nước đi ──────────────────────────────────────────────────
-        hist_label = QLabel("Lịch sử nước đi:")
+        hist_label = QLabel("Biên bản nước đi")
         hist_label.setFont(QFont("Arial", 10, QFont.Bold))
+        hist_label.setStyleSheet("color: #bababa; background: transparent;")
         root.addWidget(hist_label)
 
-        self._move_list = QListWidget()
-        self._move_list.setAlternatingRowColors(True)
-        self._move_list.setFocusPolicy(Qt.NoFocus)
-        self._move_list.setStyleSheet("""
-            QListWidget { font-family: 'Courier New'; font-size: 11px; }
-            QListWidget::item:selected { background: #2980b9; color: white; }
+        self._move_table = QTableWidget(0, 3)
+        self._move_table.setHorizontalHeaderLabels(["#", "Trắng", "Đen"])
+        self._move_table.verticalHeader().setVisible(False)
+        self._move_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self._move_table.setSelectionMode(QTableWidget.NoSelection)
+        self._move_table.setFocusPolicy(Qt.NoFocus)
+        hdr = self._move_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Fixed)
+        self._move_table.setColumnWidth(0, 34)
+        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
+        self._move_table.setStyleSheet("""
+            QTableWidget {
+                background-color: #1e1d1a;
+                color: #e6e6e6;
+                gridline-color: #2f2d2a;
+                font-family: 'Consolas', 'Courier New';
+                font-size: 12px;
+                border: none;
+                border-radius: 6px;
+            }
+            QHeaderView::section {
+                background-color: #21201d;
+                color: #9e9b97;
+                border: none;
+                padding: 4px;
+                font-size: 11px;
+                font-weight: bold;
+            }
         """)
-        self._move_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        root.addWidget(self._move_list)
+        self._move_table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        root.addWidget(self._move_table)
 
-        # ── Buttons ───────────────────────────────────────────────────────────
+        _BTN_GREEN = """
+            QPushButton {
+                background-color: #81b64c; color: #ffffff;
+                border: none; border-radius: 6px;
+                padding: 9px; font-size: 13px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #95c95f; }
+            QPushButton:pressed { background-color: #6b9a3d; }
+        """
         _BTN = """
             QPushButton {
-                background-color: #2c3e50; color: white;
+                background-color: #3c3a37; color: #e6e6e6;
                 border: none; border-radius: 6px;
-                padding: 7px; font-size: 12px;
+                padding: 8px; font-size: 12px; font-weight: bold;
             }
-            QPushButton:hover  { background-color: #3d5a73; }
-            QPushButton:pressed{ background-color: #1a252f; }
-            QPushButton:disabled { background-color: #1a252f; color: #555; }
+            QPushButton:hover { background-color: #4d4a46; }
+            QPushButton:pressed { background-color: #2b2926; }
+            QPushButton:disabled { background-color: #242220; color: #666; }
         """
         _BTN_RED = """
             QPushButton {
-                background-color: #922b21; color: white;
+                background-color: #922b21; color: #ffffff;
                 border: none; border-radius: 6px;
-                padding: 7px; font-size: 12px;
+                padding: 8px; font-size: 12px; font-weight: bold;
             }
-            QPushButton:hover  { background-color: #c0392b; }
-            QPushButton:pressed{ background-color: #6b1f1a; }
-            QPushButton:disabled { background-color: #2c1a1a; color: #555; }
+            QPushButton:hover { background-color: #c0392b; }
+            QPushButton:disabled { background-color: #3a201e; color: #777; }
         """
 
-        btn_new = QPushButton("🔄 Ván mới")
-        btn_new.setStyleSheet(_BTN)
+        btn_new = QPushButton("Ván mới")
+        btn_new.setStyleSheet(_BTN_GREEN)
         btn_new.clicked.connect(self.new_game_clicked)
         root.addWidget(btn_new)
 
-        btn_row = QHBoxLayout()
-
-        btn_flip = QPushButton("🔃 Lật bàn")
+        row1 = QHBoxLayout()
+        btn_flip = QPushButton("Lật bàn")
         btn_flip.setStyleSheet(_BTN)
         btn_flip.clicked.connect(self.flip_clicked)
-        btn_row.addWidget(btn_flip)
+        row1.addWidget(btn_flip)
 
-        self._btn_undo = QPushButton("↩ Hoàn tác")
+        self._btn_undo = QPushButton("Hoàn tác")
         self._btn_undo.setStyleSheet(_BTN)
         self._btn_undo.clicked.connect(self.undo_clicked)
-        btn_row.addWidget(self._btn_undo)
+        row1.addWidget(self._btn_undo)
+        root.addLayout(row1)
 
-        root.addLayout(btn_row)
+        row2 = QHBoxLayout()
+        self._btn_draw = QPushButton("Cầu hòa")
+        self._btn_draw.setStyleSheet(_BTN)
+        self._btn_draw.clicked.connect(self.draw_clicked)
+        row2.addWidget(self._btn_draw)
 
-        self._btn_resign = QPushButton("🏳 Đầu hàng")
+        self._btn_resign = QPushButton("Đầu hàng")
         self._btn_resign.setStyleSheet(_BTN_RED)
         self._btn_resign.clicked.connect(self.resign_clicked)
-        self._btn_resign.setVisible(False)   # chỉ hiện khi PvE
-        root.addWidget(self._btn_resign)
-
-        # ── Nút cho Thế cờ tàn (ẩn mặc định) ─────────────────────────────────
-        _BTN_BLUE = """
-            QPushButton {
-                background-color: #2471a3; color: white;
-                border: none; border-radius: 6px;
-                padding: 7px; font-size: 12px;
-            }
-            QPushButton:hover  { background-color: #3498db; }
-            QPushButton:pressed{ background-color: #1a5276; }
-        """
-        eg_row = QHBoxLayout()
-        self._btn_hint = QPushButton("💡 Gợi ý")
-        self._btn_hint.setStyleSheet(_BTN_BLUE)
-        self._btn_hint.clicked.connect(self.hint_clicked)
-        self._btn_hint.setVisible(False)
-        eg_row.addWidget(self._btn_hint)
-
-        self._btn_next_puzzle = QPushButton("⏭ Bài tiếp")
-        self._btn_next_puzzle.setStyleSheet(_BTN_BLUE)
-        self._btn_next_puzzle.clicked.connect(self.next_puzzle_clicked)
-        self._btn_next_puzzle.setVisible(False)
-        eg_row.addWidget(self._btn_next_puzzle)
-        root.addLayout(eg_row)
+        row2.addWidget(self._btn_resign)
+        root.addLayout(row2)
 
     # ── Public API ────────────────────────────────────────────────────────────
-
     def set_pve_mode(self, level_name: str) -> None:
-        """Gọi khi bắt đầu chế độ PvE."""
-        self._mode_label.setText(f"🤖 Người vs Máy  |  {level_name}")
-        self._ai_label.setVisible(True)
+        self._mode_label.setText(f"Người vs Máy | {level_name}")
+        self._sub_label.setVisible(True)
+        self._btn_copy_room.setVisible(False)
+        self._btn_undo.setVisible(True)
+        self._btn_draw.setVisible(False)
         self._btn_resign.setVisible(True)
-        self._btn_undo.setVisible(True)
-        self._btn_hint.setVisible(False)
-        self._btn_next_puzzle.setVisible(False)
-        self.set_ai_status("🤖 Máy sẵn sàng")
+        self.set_ai_status("Máy sẵn sàng")
 
-    def set_pvp_mode(self) -> None:
-        """Gọi khi bắt đầu chế độ PvP."""
-        self._mode_label.setText("👥 Người vs Người")
-        self._ai_label.setVisible(False)
-        self._btn_resign.setVisible(False)
-        self._btn_undo.setVisible(True)
-        self._btn_hint.setVisible(False)
-        self._btn_next_puzzle.setVisible(False)
-
-    def set_endgame_mode(
-        self,
-        level_name: str,
-        puzzle_title: str,
-        current: int,
-        total: int,
-        moves_left: int = 1,
-    ) -> None:
-        """Gọi khi bắt đầu hoặc chuyển bài trong chế độ Thế cờ tàn."""
-        self._mode_label.setText(f"🧩 Thế cờ tàn ({current}/{total})\n{level_name}")
-        self._ai_label.setVisible(True)
-        self._btn_resign.setVisible(False)
+    def set_online_waiting(self, text: str, show_copy: bool = False) -> None:
+        self._mode_label.setText("Tìm trận / Phòng bạn bè (P2P)")
+        self._sub_label.setVisible(True)
+        self._btn_copy_room.setVisible(show_copy)
         self._btn_undo.setVisible(False)
-        self._btn_hint.setVisible(True)
-        self._btn_next_puzzle.setVisible(True)
-        self.set_endgame_status(
-            f"🎯 {puzzle_title}\nChiếu hết trong tối đa {moves_left} nước!"
-        )
-
-    def set_online_waiting(self, text: str) -> None:
-        """Hiển thị trạng thái chờ ghép trận / tạo phòng Online."""
-        self._mode_label.setText("🌐 Đánh trực tuyến")
-        self._ai_label.setVisible(True)
+        self._btn_draw.setVisible(False)
         self._btn_resign.setVisible(False)
-        self._btn_undo.setVisible(False)
-        self._btn_hint.setVisible(False)
-        self._btn_next_puzzle.setVisible(False)
         self.set_ai_status(text)
 
     def set_online_mode(
@@ -231,93 +210,79 @@ class InfoPanel(QWidget):
         room_code: str,
         opponent_name: str,
         my_color: chess.Color,
-        transport: str = "Socket.io Relay",
+        transport: str = "Đang kết nối P2P...",
     ) -> None:
-        """Hiển thị thông tin phòng đấu Online."""
-        side = "⬜ Trắng" if my_color == chess.WHITE else "⬛ Đen"
+        side = "Trắng" if my_color == chess.WHITE else "Đen"
         self._mode_label.setText(
-            f"🌐 Online  |  Phòng: {room_code}\nBạn: {side}  vs  {opponent_name}"
+            f"Online P2P | Phòng: {room_code}\nBạn: {side} vs {opponent_name}"
         )
-        self._ai_label.setVisible(True)
-        self._btn_resign.setVisible(True)
+        self._sub_label.setVisible(True)
+        self._btn_copy_room.setVisible(False)
         self._btn_undo.setVisible(False)
-        self._btn_hint.setVisible(False)
-        self._btn_next_puzzle.setVisible(False)
-        self.set_ai_status(f"🔗 Kênh: {transport}")
-
-    def set_endgame_status(self, text: str, is_error: bool = False, is_success: bool = False) -> None:
-        """Cập nhật thông báo trạng thái cho chế độ Thế cờ tàn."""
-        color = "#e74c3c" if is_error else ("#2ecc71" if is_success else "#3498db")
-        self._ai_label.setStyleSheet(
-            f"color: {color}; font-style: italic; padding: 4px;"
-            "background: #0d1b2a; border-radius: 4px;"
-        )
-        self._ai_label.setText(text)
+        self._btn_draw.setVisible(True)
+        self._btn_resign.setVisible(True)
+        self.set_ai_status(f"Kênh: {transport}")
 
     def set_ai_status(self, text: str) -> None:
-        """Cập nhật dòng trạng thái AI (đang suy nghĩ / đã đi / sẵn sàng)."""
-        self._ai_label.setStyleSheet(
-            "color: #3498db; font-style: italic; padding: 4px;"
-            "background: #0d1b2a; border-radius: 4px;"
+        self._sub_label.setStyleSheet(
+            "color: #81b64c; padding: 6px; background: #1e1d1a; border-radius: 5px;"
         )
-        self._ai_label.setText(text)
+        self._sub_label.setText(text)
 
     def set_board_locked(self, locked: bool) -> None:
-        """Khoá / mở khoá các nút hoàn tác trong lúc AI đang tính."""
         self._btn_undo.setEnabled(not locked)
 
     def update_state(self, board: chess.Board) -> None:
-        """Cập nhật toàn bộ panel sau mỗi nước đi."""
         if not board.is_game_over():
-            sym = "⬜" if board.turn == chess.WHITE else "⬛"
             side = "Trắng" if board.turn == chess.WHITE else "Đen"
-            self._turn_label.setText(f"Lượt: {sym} {side}")
+            self._turn_label.setText(f"Lượt: {side}")
         self._status_label.setText(self._get_status(board))
 
     def _get_status(self, board: chess.Board) -> str:
         if board.is_checkmate():
-            winner = "⬜ Trắng" if board.turn == chess.BLACK else "⬛ Đen"
-            return f"♚ Chiếu bí!\n{winner} thắng!"
+            winner = "Trắng" if board.turn == chess.BLACK else "Đen"
+            return f"Chiếu bí! {winner} thắng."
         if board.is_stalemate():
-            return "🤝 Hòa cờ (Stalemate)"
+            return "Hòa cờ (Stalemate)"
         if board.is_insufficient_material():
-            return "🤝 Hòa cờ (Thiếu quân)"
+            return "Hòa cờ (Thiếu quân)"
         if board.is_seventyfive_moves():
-            return "🤝 Hòa cờ (75 nước)"
+            return "Hòa cờ (75 nước)"
         if board.is_fivefold_repetition():
-            return "🤝 Hòa cờ (Lặp lại 5 lần)"
+            return "Hòa cờ (Lặp lại 5 lần)"
         if board.is_fifty_moves():
-            return "🤝 Hòa cờ (50 nước)"
+            return "Hòa cờ (50 nước)"
         if board.is_check():
-            return "⚠️ Chiếu tướng!"
+            return "Chiếu tướng!"
         return ""
 
     def add_move(self, san: str, fullmove: int, is_white: bool) -> None:
-        """Thêm 1 nước đi vào danh sách lịch sử."""
         if is_white:
-            self._move_list.addItem(f"{fullmove}. {san}")
+            r = self._move_table.rowCount()
+            self._move_table.insertRow(r)
+            num_item = QTableWidgetItem(f"{fullmove}.")
+            num_item.setTextAlignment(Qt.AlignCenter)
+            w_item = QTableWidgetItem(san)
+            self._move_table.setItem(r, 0, num_item)
+            self._move_table.setItem(r, 1, w_item)
         else:
-            count = self._move_list.count()
-            if count > 0:
-                cur = self._move_list.item(count - 1).text()
-                self._move_list.item(count - 1).setText(f"{cur}  {san}")
-            else:
-                self._move_list.addItem(f"...  {san}")
-        self._move_list.scrollToBottom()
-
-    def clear_history(self) -> None:
-        self._move_list.clear()
+            r = self._move_table.rowCount() - 1
+            if r < 0:
+                self._move_table.insertRow(0)
+                r = 0
+                self._move_table.setItem(0, 0, QTableWidgetItem("..."))
+            self._move_table.setItem(r, 2, QTableWidgetItem(san))
+        self._move_table.scrollToBottom()
 
     def pop_last_move(self) -> None:
-        """Xoá nước đi cuối trong danh sách (dùng khi Undo)."""
-        count = self._move_list.count()
-        if count == 0:
+        r = self._move_table.rowCount() - 1
+        if r < 0:
             return
-        last = self._move_list.item(count - 1)
-        text = last.text()
-        parts = text.rsplit("  ", 1)
-        # Nếu dòng có cả nước Trắng lẫn nước Đen → chỉ xoá nước Đen
-        if len(parts) == 2 and not parts[0].strip().endswith("."):
-            last.setText(parts[0])
+        black_item = self._move_table.item(r, 2)
+        if black_item and black_item.text():
+            self._move_table.setItem(r, 2, QTableWidgetItem(""))
         else:
-            self._move_list.takeItem(count - 1)
+            self._move_table.removeRow(r)
+
+    def clear_history(self) -> None:
+        self._move_table.setRowCount(0)

@@ -5,27 +5,11 @@ from __future__ import annotations
 
 import chess
 
-# ── Chế độ chơi ───────────────────────────────────────────────────────────────
+# ── Chế độ chơi (đúng 3 chế độ chuẩn) ────────────────────────────────────────
 class GameMode:
-    PVP     = "pvp"       # Người vs Người (cùng máy)
-    PVE     = "pve"       # Người vs Máy
-    ENDGAME = "endgame"   # Thế cờ tàn (Chiếu hết trong 1–4 nước)
-    ONLINE  = "online"    # Đánh trực tuyến (Socket.io / WebRTC P2P)
-
-
-# ── Cấp độ Thế cờ tàn ─────────────────────────────────────────────────────────
-class EndgameLevel:
-    MATE_1 = 1   # Chiếu hết trong 1 nước
-    MATE_2 = 2   # Chiếu hết trong 2 nước
-    MATE_3 = 3   # Chiếu hết trong 3 nước
-    MATE_4 = 4   # Chiếu hết trong 4 nước
-
-    LABELS: dict[int, str] = {
-        1: "🟢 Cấp 1: Chiếu hết 1 nước",
-        2: "🟡 Cấp 2: Chiếu hết 2 nước",
-        3: "🟠 Cấp 3: Chiếu hết 3 nước",
-        4: "🔴 Cấp 4: Chiếu hết 4 nước",
-    }
+    ONLINE_MATCH = "online_match"  # Người vs Người (Tìm trận tự động P2P)
+    PVE          = "pve"           # Người vs Máy
+    ONLINE_ROOM  = "online_room"   # Tự tạo bàn đấu (Phòng riêng bạn bè P2P)
 
 
 # ── Cấp độ AI ─────────────────────────────────────────────────────────────────
@@ -37,11 +21,11 @@ class AiLevel:
     EXPERT    = 5   # Iterative Deepening + NegaScout, time-limited
 
     LABELS: dict[int, str] = {
-        1: "🟢 Mới bắt đầu",
-        2: "🟡 Dễ",
-        3: "🟠 Trung bình",
-        4: "🔴 Khó",
-        5: "🔵 Chuyên gia",
+        1: "Mới bắt đầu (Elo ~400)",
+        2: "Dễ (Elo ~800)",
+        3: "Trung bình (Elo ~1200)",
+        4: "Khó (Elo ~1600)",
+        5: "Chuyên gia (Elo ~2000)",
     }
 
     # Độ sâu tìm kiếm tương ứng (dùng cho alpha-beta thuần)
@@ -81,12 +65,16 @@ QDEPTH_MAX  = 4
 KILLER_SLOTS = 2
 
 # ── Màu sắc UI (dùng cho board_widget và style sheet) ─────────────────────────
-CLR_LIGHT       = "#F0D9B5"
-CLR_DARK        = "#B58863"
+CLR_LIGHT       = "#EEEED2"
+CLR_DARK        = "#769656"
 CLR_SELECT      = "rgba(246,246,105,180)"
 CLR_LEGAL       = "rgba(20,85,30,128)"
 CLR_LAST_MOVE   = "rgba(205,210,106,160)"
 CLR_CHECK       = "rgba(220,50,50,180)"
-CLR_BG_DARK     = "#1a1a2e"
-CLR_BG_PANEL    = "#16213e"
+CLR_BG_DARK     = "#302e2b"
+CLR_BG_SIDEBAR  = "#21201d"
+CLR_BG_PANEL    = "#262421"
+CLR_BTN_GREEN   = "#81b64c"
+
+DEFAULT_SERVER_URL = "https://remarry-errand-verbose.ngrok-free.dev"
 

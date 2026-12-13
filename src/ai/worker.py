@@ -40,7 +40,7 @@ class AIWorker(QThread):
 
     def run(self) -> None:
         label = AiLevel.LABELS.get(self._level, f"Cấp {self._level}")
-        self.status_update.emit(f"🤖 Máy đang suy nghĩ... ({label})")
+        self.status_update.emit(f"Máy đang suy nghĩ... ({label})")
         self.thinking_started.emit()
 
         t0   = time.monotonic()
@@ -49,11 +49,11 @@ class AIWorker(QThread):
 
         if not self._cancelled and move is not None:
             self.status_update.emit(
-                f"🤖 Máy đã đi: {self._board.san(move)}  ({elapsed:.2f}s)"
+                f"Máy đã đi: {self._board.san(move)} ({elapsed:.2f}s)"
             )
             self.move_ready.emit(move)
         else:
-            self.status_update.emit("🤖 Máy đã sẵn sàng")
+            self.status_update.emit("Máy đã sẵn sàng")
 
         self.thinking_finished.emit()
 

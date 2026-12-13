@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .piece_svg import get_svg
+from .piece_svg import get_png_path, get_svg
 
 # ─── Màu bàn cờ (Tournament Green – chuẩn FIDE) ─────────────────────────────
 CLR_LIGHT       = QColor("#EEEED2")   # trắng ngà
@@ -72,13 +72,17 @@ class PromotionDialog(QDialog):
         ]
         for col, (ptype, label) in enumerate(pieces):
             sym = ("w" if color == chess.WHITE else "b") + chess.piece_symbol(ptype).upper()
-            svg_bytes = get_svg(sym)
-            renderer  = QSvgRenderer(QByteArray(svg_bytes))
-            px = QPixmap(64, 64)
-            px.fill(Qt.transparent)
-            p = QPainter(px)
-            renderer.render(p)
-            p.end()
+            png_path = get_png_path(sym)
+            if png_path is not None:
+                px = QPixmap(str(png_path)).scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            else:
+                svg_bytes = get_svg(sym)
+                renderer  = QSvgRenderer(QByteArray(svg_bytes))
+                px = QPixmap(64, 64)
+                px.fill(Qt.transparent)
+                p = QPainter(px)
+                renderer.render(p)
+                p.end()
             btn = QPushButton(label)
             btn.setIcon(px)
             btn.setIconSize(px.size())
@@ -113,6 +117,7 @@ class BoardWidget(QWidget):
         self._drag_sq:    chess.Square | None = None
         self._drag_pos:   QPointF             = QPointF()
         self._dragging    = False
+        self._pixmap_cache: dict[str, QPixmap] = {}
 
         self.setMinimumSize(480, 480)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -154,8 +159,17 @@ class BoardWidget(QWidget):
         self._render_piece_sym(painter, _symbol(piece), rect)
 
     def _render_piece_sym(self, painter: QPainter, sym: str, rect: QRectF) -> None:
-        renderer = QSvgRenderer(QByteArray(get_svg(sym)), self)
-        renderer.render(painter, rect)
+        px = self._pixmap_cache.get(sym)
+        if px is None:
+            png_path = get_png_path(sym)
+            if png_path is not None:
+                px = QPixmap(str(png_path))
+                self._pixmap_cache[sym] = px
+        if px is not None and not px.isNull():
+            painter.drawPixmap(rect.toRect(), px)
+        else:
+            renderer = QSvgRenderer(QByteArray(get_svg(sym)), self)
+            renderer.render(painter, rect)
 
     def _select(self, sq: chess.Square) -> None:
         piece = self.board.piece_at(sq)
