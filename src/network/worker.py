@@ -27,7 +27,7 @@ try:
 except ImportError:
     _HAS_WEBRTC = False
 
-STUN_SERVER = "stun:stun.l.google.com:19302"
+STUN_SERVERS = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]
 
 
 class NetworkWorker(QThread):
@@ -70,6 +70,7 @@ class NetworkWorker(QThread):
         self._pc: RTCPeerConnection | None = None
         self._dc = None
         self._p2p_ready = False
+        self._has_connected_once = False
         self._is_initiator = False
         self._had_match = False
         self._restarting = False
@@ -181,6 +182,7 @@ class NetworkWorker(QThread):
             opponent = data.get("opponent", "Đối thủ")
             self._is_initiator = bool(data.get("is_initiator", False))
             self._had_match = True
+            self._has_connected_once = False
             self._restart_attempts = 0
             self.transport_changed.emit("Đang thiết lập kênh WebRTC P2P...")
             self.match_found.emit(self._room_code, color, opponent)
@@ -241,6 +243,7 @@ class NetworkWorker(QThread):
             if self._p2p_ready:
                 return
             self._p2p_ready = True
+            self._has_connected_once = True
             self._restarting = False
             self._restart_attempts = 0
             self.transport_changed.emit("WebRTC P2P Direct")
@@ -374,7 +377,9 @@ class NetworkWorker(QThread):
                 self._pc = None
             self._pending_ice.clear()
 
-            config = RTCConfiguration(iceServers=[RTCIceServer(urls=[STUN_SERVER])])
+            config = RTCConfiguration(
+                iceServers=[RTCIceServer(urls=STUN_SERVERS)]
+            )
             pc = RTCPeerConnection(configuration=config)
             self._pc = pc
 
@@ -386,7 +391,15 @@ class NetworkWorker(QThread):
             async def on_ice_state() -> None:
                 if self._stop_event.is_set() or self._pc is not pc:
                     return
-                if pc.iceConnectionState in ("disconnected", "failed"):
+                if pc.iceConnectionState == "failed":
+                    if self._has_connected_once:
+                        asyncio.create_task(self._schedule_ice_restart(pc))
+                    else:
+                        self.error_occurred.emit(
+                            "Kết nối P2P trực tiếp thất bại (mạng 4G CGNAT hoặc Firewall chặn UDP).\n"
+                            "Hãy thử chuyển điện thoại sang Wi-Fi để STUN kết nối P2P."
+                        )
+                elif pc.iceConnectionState == "disconnected" and self._has_connected_once:
                     asyncio.create_task(self._schedule_ice_restart(pc))
 
             if is_initiator:
