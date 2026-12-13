@@ -238,6 +238,8 @@ class NetworkWorker(QThread):
 
         @dc.on("open")
         def on_open() -> None:
+            if self._p2p_ready:
+                return
             self._p2p_ready = True
             self._restarting = False
             self._restart_attempts = 0
@@ -249,6 +251,10 @@ class NetworkWorker(QThread):
                     dc.send(json.dumps({"type": "sync_request"}))
                 except Exception:
                     pass
+
+        # Trong aiortc, phía nhận (non-initiator) nhận datachannel khi readyState đã là "open"
+        if dc.readyState == "open":
+            on_open()
 
         @dc.on("close")
         def on_close() -> None:
@@ -462,6 +468,8 @@ class NetworkWorker(QThread):
                     RTCSessionDescription(sdp=payload["sdp"], type=payload["type"])
                 )
                 await self._flush_pending_ice()
+            elif sig_type == "ice_done" and self._pc:
+                await self._pc.addIceCandidate(None)
             elif sig_type == "ice":
                 if self._pc and self._pc.remoteDescription:
                     await self._apply_ice_payload(payload)

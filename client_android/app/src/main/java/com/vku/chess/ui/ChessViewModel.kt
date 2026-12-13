@@ -95,7 +95,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
     private fun isOnlineMode(mode: GameMode = currentMode): Boolean =
         mode == GameMode.ONLINE_MATCH || mode == GameMode.ONLINE_ROOM
 
-    private val p2pManager = PureP2PManager(
+    private val p2pManager: PureP2PManager = PureP2PManager(
         context = application.applicationContext,
         onRoomCreated = { code ->
             viewModelScope.launch(Dispatchers.Main) {
