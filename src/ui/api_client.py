@@ -134,3 +134,26 @@ def load_local_games() -> list[dict]:
         return json.loads(LOCAL_HISTORY_PATH.read_text(encoding="utf-8"))
     except Exception:
         return []
+
+
+def fetch_admin_overview(server_url: str) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    return _get_json(f"{base}/api/admin/overview")
+
+
+def fetch_flagged_games(server_url: str, limit: int = 50) -> tuple[list[dict], str]:
+    base = server_url.strip().rstrip("/")
+    res, err = _get_json(f"{base}/api/admin/flagged-games?limit={limit}")
+    if res is None:
+        return [], err
+    return res.get("games", []), ""
+
+
+def ban_user_account(server_url: str, username: str, banned: bool = True) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    return _post_json(f"{base}/api/admin/ban", {"username": username, "banned": banned})
+
+
+def scan_game_on_server(server_url: str, game_id: int) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    return _post_json(f"{base}/api/admin/scan-game/{game_id}", {})

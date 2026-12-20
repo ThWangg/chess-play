@@ -51,6 +51,7 @@ class PureP2PManager(
     private var serverUrl: String = ""
     private var playerName: String = "AndroidPlayer"
     private var isP2POpen: Boolean = false
+    private var relayFallback: Boolean = false
     private var hasConnectedOnce: Boolean = false
     private var isInitiator: Boolean = false
     private var hadMatch: Boolean = false
@@ -69,6 +70,11 @@ class PureP2PManager(
         private val STUN_URLS = listOf(
             "stun:stun.l.google.com:19302",
             "stun:stun1.l.google.com:19302"
+        )
+        private val TURN_SERVERS = listOf(
+            Triple("turn:openrelay.metered.ca:80", "openrelayproject", "openrelayproject"),
+            Triple("turn:openrelay.metered.ca:443", "openrelayproject", "openrelayproject"),
+            Triple("turn:openrelay.metered.ca:443?transport=tcp", "openrelayproject", "openrelayproject")
         )
         private const val DC_LABEL = "chess-moves"
         private var factoryInitialized = false
@@ -121,6 +127,7 @@ class PureP2PManager(
         this.playerName = cleanName
         this.hadMatch = false
         this.hasConnectedOnce = false
+        this.relayFallback = false
         this.restarting = false
         this.restartAttempts = 0
 
@@ -207,6 +214,15 @@ class PureP2PManager(
                 handleWebRTCSignal(data)
             }
 
+            sio.on("p2p_relay") { args ->
+                val data = args.firstOrNull() as? JSONObject ?: return@on
+                val payload = data.optJSONObject("payload") ?: return@on
+                if (!isP2POpen && !relayFallback) {
+                    activateRelayFallback("Nhận gói tin qua Socket.io Relay")
+                }
+                dispatchDcJson(payload)
+            }
+
             sio.on("opponent_left") { args ->
                 val data = args.firstOrNull() as? JSONObject
                 val reason = data?.optString("reason", "Đối thủ đã thoát khỏi phòng.") ?: "Đối thủ đã thoát khỏi phòng."
@@ -241,10 +257,18 @@ class PureP2PManager(
         performIceRestart()
     }
 
+    private fun activateRelayFallback(reason: String) {
+        if (relayFallback || isP2POpen) return
+        relayFallback = true
+        restarting = false
+        log("[NET] Relay Fallback activated: $reason")
+        onP2PReady()
+    }
+
     private fun performIceRestart() {
         if (restarting || !hadMatch) return
         if (restartAttempts >= 3) {
-            onError("ICE Restart thất bại sau 3 lần thử (mạng mất kết nối hoặc bị chặn NAT).")
+            activateRelayFallback("ICE Restart thất bại sau 3 lần")
             return
         }
         restarting = true
@@ -348,7 +372,13 @@ class PureP2PManager(
             iceDonePending = false
         }
 
-        val iceServers = STUN_URLS.map { PeerConnection.IceServer.builder(it).createIceServer() }
+        val iceServers = STUN_URLS.map { PeerConnection.IceServer.builder(it).createIceServer() } +
+            TURN_SERVERS.map { (url, user, cred) ->
+                PeerConnection.IceServer.builder(url)
+                    .setUsername(user)
+                    .setPassword(cred)
+                    .createIceServer()
+            }
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers)
 
         val pc = factory?.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
@@ -379,11 +409,8 @@ class PureP2PManager(
                     if (hasConnectedOnce) {
                         scheduleIceRestart(curPc)
                     } else {
-                        log("[RTC] FAILED before first connect (4G CGNAT / Symmetric NAT / UDP blocked)")
-                        onError(
-                            "Kết nối P2P trực tiếp thất bại (mạng 4G CGNAT hoặc Firewall chặn UDP).\n" +
-                                "Bấm nút Log ở góc trên để xem chi tiết."
-                        )
+                        log("[RTC] FAILED before first connect -> switching to Socket.io Relay")
+                        activateRelayFallback("4G CGNAT / Symmetric NAT / UDP blocked")
                     }
                 } else if (state == PeerConnection.IceConnectionState.DISCONNECTED && hasConnectedOnce) {
                     scheduleIceRestart(curPc)
@@ -562,52 +589,7 @@ class PureP2PManager(
                 buffer.data.get(bytes)
                 val text = String(bytes, Charsets.UTF_8)
                 try {
-                    val msg = JSONObject(text)
-                    when (msg.optString("type")) {
-                        "move" -> {
-                            val uci = msg.optString("uci")
-                            if (uci.isNotEmpty()) {
-                                onOpponentMove(uci, msg.optInt("seq", 0), msg.optString("fen", ""))
-                            }
-                        }
-                        "chat" -> {
-                            val t = msg.optString("text")
-                            if (t.isNotEmpty()) {
-                                onChatReceived(msg.optString("sender", "Đối thủ"), t)
-                            }
-                        }
-                        "sync_request" -> onSyncRequested()
-                        "sync_state" -> {
-                            val arr = msg.optJSONArray("moves")
-                            val moves = mutableListOf<String>()
-                            if (arr != null) {
-                                for (i in 0 until arr.length()) moves.add(arr.optString(i))
-                            }
-                            onSyncStateReceived(moves, msg.optString("fen", ""), msg.optInt("seq", 0))
-                        }
-                        "resign" -> onOpponentResigned()
-                        "leave" -> {
-                            isP2POpen = false
-                            log("[DC] Recv leave from opponent")
-                            onOpponentLeft("Đối thủ đã thoát khỏi phòng.")
-                        }
-                        "draw_offer" -> onDrawOffered()
-                        "draw_accept" -> onDrawAccepted()
-                        "draw_decline" -> onDrawDeclined()
-                        "rematch_offer" -> onRematchOffered()
-                        "rematch_accept" -> onRematchAccepted()
-                        "ping" -> {
-                            val ts = msg.optLong("ts", 0L)
-                            sendRawJson(JSONObject().put("type", "pong").put("ts", ts), quiet = true)
-                        }
-                        "pong" -> {
-                            val ts = msg.optLong("ts", 0L)
-                            if (ts > 0L) {
-                                val rtt = (System.currentTimeMillis() - ts).coerceAtLeast(1L).toInt()
-                                onLatencyUpdated(rtt)
-                            }
-                        }
-                    }
+                    dispatchDcJson(JSONObject(text))
                 } catch (_: Exception) {
                 }
             }
@@ -623,14 +605,67 @@ class PureP2PManager(
         }
     }
 
+    private fun dispatchDcJson(msg: JSONObject) {
+        when (msg.optString("type")) {
+            "move" -> {
+                val uci = msg.optString("uci")
+                if (uci.isNotEmpty()) {
+                    onOpponentMove(uci, msg.optInt("seq", 0), msg.optString("fen", ""))
+                }
+            }
+            "chat" -> {
+                val t = msg.optString("text")
+                if (t.isNotEmpty()) {
+                    onChatReceived(msg.optString("sender", "Đối thủ"), t)
+                }
+            }
+            "sync_request" -> onSyncRequested()
+            "sync_state" -> {
+                val arr = msg.optJSONArray("moves")
+                val moves = mutableListOf<String>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) moves.add(arr.optString(i))
+                }
+                onSyncStateReceived(moves, msg.optString("fen", ""), msg.optInt("seq", 0))
+            }
+            "resign" -> onOpponentResigned()
+            "leave" -> {
+                isP2POpen = false
+                log("[DC] Recv leave from opponent")
+                onOpponentLeft("Đối thủ đã thoát khỏi phòng.")
+            }
+            "draw_offer" -> onDrawOffered()
+            "draw_accept" -> onDrawAccepted()
+            "draw_decline" -> onDrawDeclined()
+            "rematch_offer" -> onRematchOffered()
+            "rematch_accept" -> onRematchAccepted()
+            "ping" -> {
+                val ts = msg.optLong("ts", 0L)
+                sendRawJson(JSONObject().put("type", "pong").put("ts", ts), quiet = true)
+            }
+            "pong" -> {
+                val ts = msg.optLong("ts", 0L)
+                if (ts > 0L) {
+                    val rtt = (System.currentTimeMillis() - ts).coerceAtLeast(1L).toInt()
+                    onLatencyUpdated(rtt)
+                }
+            }
+        }
+    }
+
     private fun sendRawJson(json: JSONObject, quiet: Boolean = false) {
         val dc = dataChannel
-        if (!isP2POpen || dc == null || dc.state() != DataChannel.State.OPEN) {
-            if (!quiet) onError("Kênh P2P WebRTC chưa sẵn sàng hoặc đang nối lại (ICE Restart).")
+        if (isP2POpen && dc != null && dc.state() == DataChannel.State.OPEN) {
+            val buf = ByteBuffer.wrap(json.toString().toByteArray(Charsets.UTF_8))
+            dc.send(DataChannel.Buffer(buf, false))
             return
         }
-        val buf = ByteBuffer.wrap(json.toString().toByteArray(Charsets.UTF_8))
-        dc.send(DataChannel.Buffer(buf, false))
+        val sio = socket
+        if (relayFallback && sio != null && sio.connected() && roomCode.isNotEmpty()) {
+            sio.emit("p2p_relay", JSONObject().put("room_code", roomCode).put("payload", json))
+            return
+        }
+        if (!quiet) onError("Kênh P2P WebRTC chưa sẵn sàng hoặc đang nối lại (ICE Restart).")
     }
 
     fun sendMove(uci: String, seq: Int, fen: String) = sendRawJson(

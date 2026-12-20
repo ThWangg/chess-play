@@ -31,6 +31,7 @@ from .game_menu import GameMenuDialog
 from .info_panel import InfoPanel
 from .player_bar import PlayerBar
 from .profile_view import ProfileView
+from .admin_view import AdminView
 
 
 class MainWindow(QMainWindow):
@@ -109,10 +110,15 @@ class MainWindow(QMainWindow):
         btn_new_side.clicked.connect(self._show_game_menu)
         sb_lay.addWidget(btn_new_side)
 
-        btn_profile = QPushButton("Hồ sơ & Lịch sử")
+        btn_profile = QPushButton("Hồ sơ && Lịch sử")
         btn_profile.setStyleSheet(_NAV_STYLE)
         btn_profile.clicked.connect(self._open_profile)
         sb_lay.addWidget(btn_profile)
+
+        btn_admin = QPushButton("Quản trị && Anti-Cheat")
+        btn_admin.setStyleSheet(_NAV_STYLE)
+        btn_admin.clicked.connect(self._open_admin)
+        sb_lay.addWidget(btn_admin)
 
         sb_lay.addStretch()
 
@@ -166,6 +172,10 @@ class MainWindow(QMainWindow):
         self._profile_view = ProfileView()
         self._profile_view.back_to_board.connect(lambda: self._switch_page(0))
         self._stack.addWidget(self._profile_view)
+
+        self._admin_view = AdminView()
+        self._admin_view.back_to_board.connect(lambda: self._switch_page(0))
+        self._stack.addWidget(self._admin_view)
 
         self.status_bar = QStatusBar()
         self.status_bar.setStyleSheet("background-color: #21201d; color: #bababa;")
@@ -265,6 +275,10 @@ class MainWindow(QMainWindow):
         uname = self._user_profile["username"] if self._user_profile else None
         self._profile_view.set_account(self._server_url, uname)
         self._switch_page(1)
+
+    def _open_admin(self) -> None:
+        self._admin_view.set_server(self._server_url)
+        self._switch_page(2)
 
     def _copy_room_code(self) -> None:
         if self._state.room_code:

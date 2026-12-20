@@ -4,10 +4,11 @@ Chạy: uvicorn server.main:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel
 import socketio
 
+from ai_anti_cheat.scanner import scan_game_for_cheats
 from server import db
 from server.room_manager import Room, RoomManager
 
@@ -55,9 +56,28 @@ async def api_profile(username: str) -> dict:
     return {"user": user, "games": games}
 
 
+class BanRequest(BaseModel):
+    username: str
+    banned: bool = True
+
+
+def _run_anti_cheat_background(game_id: int, pgn: str, winner: str) -> None:
+    try:
+        res = scan_game_for_cheats(pgn_text=pgn, winner=winner)
+        db.update_game_cheat_scan(
+            game_id=game_id,
+            is_flagged=res["is_cheat_flagged"],
+            cheat_probability=res["cheat_probability"],
+            acpl=res["acpl"],
+            engine_match_rate=res["top1_match_rate"],
+        )
+    except Exception:
+        pass
+
+
 @fastapi_app.post("/api/games")
-async def api_save_game(req: GameRecordRequest) -> dict:
-    return db.save_game(
+async def api_save_game(req: GameRecordRequest, background_tasks: BackgroundTasks) -> dict:
+    saved = db.save_game(
         white_player=req.white_player,
         black_player=req.black_player,
         winner=req.winner,
@@ -65,11 +85,53 @@ async def api_save_game(req: GameRecordRequest) -> dict:
         mode=req.mode,
         pgn=req.pgn,
     )
+    if req.pgn.strip() and req.winner in ("white", "black"):
+        background_tasks.add_task(
+            _run_anti_cheat_background, saved["id"], req.pgn, req.winner
+        )
+    return saved
 
 
 @fastapi_app.get("/api/games/{username}")
 async def api_user_games(username: str) -> dict:
     return {"games": db.get_user_games(username)}
+
+
+@fastapi_app.get("/api/admin/overview")
+async def api_admin_overview() -> dict:
+    stats = db.get_admin_overview()
+    stats["active_rooms"] = len(manager.rooms)
+    stats["waiting_players"] = len(manager.waiting_queue)
+    return stats
+
+
+@fastapi_app.get("/api/admin/flagged-games")
+async def api_admin_flagged_games(limit: int = 50) -> dict:
+    return {"games": db.get_flagged_games(limit=limit)}
+
+
+@fastapi_app.post("/api/admin/ban")
+async def api_admin_ban(req: BanRequest) -> dict:
+    ok = db.set_user_banned(req.username, req.banned)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Không tìm thấy user hoặc không thể khóa Admin.")
+    return {"username": req.username, "banned": req.banned}
+
+
+@fastapi_app.post("/api/admin/scan-game/{game_id}")
+async def api_admin_scan_game(game_id: int) -> dict:
+    game = db.get_game_by_id(game_id)
+    if game is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ván đấu.")
+    res = scan_game_for_cheats(pgn_text=game["pgn"], winner=game["winner"])
+    db.update_game_cheat_scan(
+        game_id=game_id,
+        is_flagged=res["is_cheat_flagged"],
+        cheat_probability=res["cheat_probability"],
+        acpl=res["acpl"],
+        engine_match_rate=res["top1_match_rate"],
+    )
+    return {"game_id": game_id, **res}
 
 
 @fastapi_app.get("/health")
@@ -161,6 +223,15 @@ async def webrtc_signal(sid: str, data: dict) -> None:
     if not code:
         return
     await sio.emit("webrtc_signal", data, room=code, skip_sid=sid)
+
+
+@sio.event
+async def p2p_relay(sid: str, data: dict) -> None:
+    """Fallback relay qua Socket.io khi WebRTC P2P bị chặn bởi Symmetric NAT / Firewall."""
+    code = (data or {}).get("room_code")
+    if not code:
+        return
+    await sio.emit("p2p_relay", data, room=code, skip_sid=sid)
 
 
 @sio.event

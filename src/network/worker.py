@@ -21,6 +21,11 @@ except ImportError:
     _HAS_WEBRTC = False
 
 STUN_SERVERS = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]
+TURN_SERVERS = [
+    ("turn:openrelay.metered.ca:80", "openrelayproject", "openrelayproject"),
+    ("turn:openrelay.metered.ca:443", "openrelayproject", "openrelayproject"),
+    ("turn:openrelay.metered.ca:443?transport=tcp", "openrelayproject", "openrelayproject"),
+]
 
 
 class NetworkWorker(QThread):
@@ -64,6 +69,7 @@ class NetworkWorker(QThread):
         self._pc: RTCPeerConnection | None = None
         self._dc = None
         self._p2p_ready = False
+        self._relay_fallback = False
         self._has_connected_once = False
         self._is_initiator = False
         self._had_match = False
@@ -214,10 +220,19 @@ class NetworkWorker(QThread):
             self.transport_changed.emit("Đang thiết lập kênh WebRTC P2P...")
             self.match_found.emit(self._room_code, color, opponent)
             asyncio.create_task(self._setup_webrtc(self._is_initiator, is_restart=False))
+            asyncio.create_task(self._handshake_watchdog())
 
         @sio.on("webrtc_signal")
         async def on_webrtc_signal(data: dict) -> None:
             await self._handle_webrtc_signal(data)
+
+        @sio.on("p2p_relay")
+        async def on_p2p_relay(data: dict) -> None:
+            payload = (data or {}).get("payload")
+            if isinstance(payload, dict):
+                if not self._p2p_ready and not self._relay_fallback:
+                    self._activate_relay_fallback("Nhận gói tin qua Socket.io Relay")
+                self._dispatch_dc_payload(payload)
 
         @sio.on("opponent_left")
         async def on_opponent_left(data: dict) -> None:
@@ -247,9 +262,28 @@ class NetworkWorker(QThread):
         if sio.connected:
             await sio.disconnect()
 
+    def _activate_relay_fallback(self, reason: str) -> None:
+        if self._relay_fallback or self._p2p_ready:
+            return
+        self._relay_fallback = True
+        self._restarting = False
+        self._log(f"[NET] Relay Fallback activated: {reason}")
+        self.transport_changed.emit("Socket.io Relay (NAT Fallback)")
+        self.p2p_ready.emit()
+
+    async def _handshake_watchdog(self) -> None:
+        await asyncio.sleep(10.0)
+        if not self._stop_event.is_set() and self._had_match and not self._p2p_ready and not self._relay_fallback:
+            self._activate_relay_fallback("WebRTC timeout 10s (CGNAT/Firewall)")
+
     async def _async_send_dc(self, payload: dict) -> None:
         if self._p2p_ready and self._dc and self._dc.readyState == "open":
             self._dc.send(json.dumps(payload))
+        elif self._relay_fallback and self._sio and self._sio.connected and self._room_code:
+            await self._sio.emit(
+                "p2p_relay",
+                {"room_code": self._room_code, "payload": payload},
+            )
         else:
             self.error_occurred.emit("Kênh P2P WebRTC chưa sẵn sàng hoặc đang nối lại (ICE Restart).")
 
@@ -303,52 +337,58 @@ class NetworkWorker(QThread):
                 if isinstance(msg, bytes):
                     msg = msg.decode("utf-8")
                 payload = json.loads(msg)
-                mtype = payload.get("type")
-                if mtype == "move" and payload.get("uci"):
-                    self.opponent_move.emit(
-                        payload["uci"],
-                        int(payload.get("seq", 0)),
-                        str(payload.get("fen", "")),
-                    )
-                elif mtype == "chat" and payload.get("text"):
-                    self.chat_received.emit(
-                        str(payload.get("sender", "Đối thủ")),
-                        str(payload["text"]),
-                    )
-                elif mtype == "sync_request":
-                    self.sync_requested.emit()
-                elif mtype == "sync_state":
-                    self.sync_state_received.emit(
-                        list(payload.get("moves", [])),
-                        str(payload.get("fen", "")),
-                        int(payload.get("seq", 0)),
-                    )
-                elif mtype == "resign":
-                    self.opponent_resigned.emit()
-                elif mtype == "leave":
-                    self._p2p_ready = False
-                    self._log("[DC] Recv leave from opponent")
-                    self.opponent_left.emit("Đối thủ đã thoát khỏi phòng.")
-                elif mtype == "draw_offer":
-                    self.draw_offered.emit()
-                elif mtype == "draw_accept":
-                    self.draw_accepted.emit()
-                elif mtype == "draw_decline":
-                    self.draw_declined.emit()
-                elif mtype == "rematch_offer":
-                    self.rematch_offered.emit()
-                elif mtype == "rematch_accept":
-                    self.rematch_accepted.emit()
-                elif mtype == "ping":
-                    if self._dc and self._dc.readyState == "open":
-                        self._dc.send(json.dumps({"type": "pong", "ts": payload.get("ts", 0)}))
-                elif mtype == "pong":
-                    sent_ts = int(payload.get("ts", 0))
-                    if sent_ts > 0:
-                        rtt = max(1, int(time.monotonic() * 1000) - sent_ts)
-                        self.transport_changed.emit(f"WebRTC P2P Direct (RTT: {rtt} ms)")
+                self._dispatch_dc_payload(payload)
             except Exception:
                 pass
+
+    def _dispatch_dc_payload(self, payload: dict) -> None:
+        try:
+            mtype = payload.get("type")
+            if mtype == "move" and payload.get("uci"):
+                self.opponent_move.emit(
+                    payload["uci"],
+                    int(payload.get("seq", 0)),
+                    str(payload.get("fen", "")),
+                )
+            elif mtype == "chat" and payload.get("text"):
+                self.chat_received.emit(
+                    str(payload.get("sender", "Đối thủ")),
+                    str(payload["text"]),
+                )
+            elif mtype == "sync_request":
+                self.sync_requested.emit()
+            elif mtype == "sync_state":
+                self.sync_state_received.emit(
+                    list(payload.get("moves", [])),
+                    str(payload.get("fen", "")),
+                    int(payload.get("seq", 0)),
+                )
+            elif mtype == "resign":
+                self.opponent_resigned.emit()
+            elif mtype == "leave":
+                self._p2p_ready = False
+                self._log("[DC] Recv leave from opponent")
+                self.opponent_left.emit("Đối thủ đã thoát khỏi phòng.")
+            elif mtype == "draw_offer":
+                self.draw_offered.emit()
+            elif mtype == "draw_accept":
+                self.draw_accepted.emit()
+            elif mtype == "draw_decline":
+                self.draw_declined.emit()
+            elif mtype == "rematch_offer":
+                self.rematch_offered.emit()
+            elif mtype == "rematch_accept":
+                self.rematch_accepted.emit()
+            elif mtype == "ping":
+                if self._dc and self._dc.readyState == "open":
+                    self._dc.send(json.dumps({"type": "pong", "ts": payload.get("ts", 0)}))
+            elif mtype == "pong":
+                sent_ts = int(payload.get("ts", 0))
+                if sent_ts > 0:
+                    rtt = max(1, int(time.monotonic() * 1000) - sent_ts)
+                    self.transport_changed.emit(f"WebRTC P2P Direct (RTT: {rtt} ms)")
+        except Exception:
+            pass
 
     async def _wait_ice_complete(self, pc: RTCPeerConnection, timeout: float = 2.5) -> None:
         deadline = time.monotonic() + timeout
@@ -367,9 +407,7 @@ class NetworkWorker(QThread):
         if self._restarting or self._stop_event.is_set() or not self._had_match:
             return
         if self._restart_attempts >= 3:
-            self.error_occurred.emit(
-                "ICE Restart thất bại sau 3 lần thử (mạng mất kết nối hoặc bị chặn NAT)."
-            )
+            self._activate_relay_fallback("ICE Restart thất bại sau 3 lần")
             return
 
         self._restarting = True
@@ -411,9 +449,10 @@ class NetworkWorker(QThread):
                 self._pc = None
             self._pending_ice.clear()
 
-            config = RTCConfiguration(
-                iceServers=[RTCIceServer(urls=STUN_SERVERS)]
-            )
+            ice_servers = [RTCIceServer(urls=STUN_SERVERS)]
+            for url, user, cred in TURN_SERVERS:
+                ice_servers.append(RTCIceServer(urls=[url], username=user, credential=cred))
+            config = RTCConfiguration(iceServers=ice_servers)
             pc = RTCPeerConnection(configuration=config)
             self._pc = pc
 
@@ -439,11 +478,8 @@ class NetworkWorker(QThread):
                     if self._has_connected_once:
                         asyncio.create_task(self._schedule_ice_restart(pc))
                     else:
-                        self._log("[RTC] FAILED before first connect (Symmetric NAT / CGNAT / UDP blocked)")
-                        self.error_occurred.emit(
-                            "Kết nối P2P trực tiếp thất bại (mạng 4G CGNAT hoặc Firewall chặn UDP).\n"
-                            "Bấm Ctrl+L để xem log kết nối chi tiết."
-                        )
+                        self._log("[RTC] FAILED before first connect -> switching to Socket.io Relay")
+                        self._activate_relay_fallback("Symmetric NAT / Firewall chặn UDP")
                 elif pc.iceConnectionState == "disconnected" and self._has_connected_once:
                     asyncio.create_task(self._schedule_ice_restart(pc))
 
