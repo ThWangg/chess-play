@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import urllib.error
 import urllib.request
-
-LOCAL_HISTORY_PATH = Path(__file__).resolve().parents[2] / "local_history.json"
 
 
 def _post_json(url: str, payload: dict, timeout: float = 5.0) -> tuple[dict | None, str]:
@@ -29,7 +26,7 @@ def _post_json(url: str, payload: dict, timeout: float = 5.0) -> tuple[dict | No
         except Exception:
             return None, str(exc)
     except Exception as exc:
-        return None, f"Không thể kết nối server: {exc}"
+        return None, f"Không thể kết nối Server: {exc}"
 
 
 def _get_json(url: str, timeout: float = 5.0) -> tuple[dict | None, str]:
@@ -48,12 +45,20 @@ def _get_json(url: str, timeout: float = 5.0) -> tuple[dict | None, str]:
         except Exception:
             return None, str(exc)
     except Exception as exc:
-        return None, f"Không thể kết nối server: {exc}"
+        return None, f"Không thể kết nối Server: {exc}"
 
 
-def register_account(server_url: str, username: str, password: str) -> tuple[dict | None, str]:
+def register_account(
+    server_url: str,
+    username: str,
+    password: str,
+    display_name: str = "",
+) -> tuple[dict | None, str]:
     base = server_url.strip().rstrip("/")
-    res, err = _post_json(f"{base}/api/register", {"username": username, "password": password})
+    res, err = _post_json(
+        f"{base}/api/register",
+        {"username": username, "password": password, "display_name": display_name},
+    )
     return (res.get("user") if res else None), err
 
 
@@ -71,6 +76,21 @@ def fetch_profile(server_url: str, username: str) -> tuple[dict | None, list[dic
     return res.get("user"), res.get("games", []), ""
 
 
+def update_profile_account(
+    server_url: str,
+    username: str,
+    display_name: str,
+    bio: str,
+    avatar_b64: str | None = None,
+) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    payload: dict = {"display_name": display_name, "bio": bio}
+    if avatar_b64 is not None:
+        payload["avatar_b64"] = avatar_b64
+    res, err = _post_json(f"{base}/api/profile/{username}", payload)
+    return (res.get("user") if res else None), err
+
+
 def post_game_result(
     server_url: str,
     white_player: str,
@@ -80,7 +100,6 @@ def post_game_result(
     mode: str,
     pgn: str,
 ) -> None:
-    save_local_game(white_player, black_player, winner, termination, mode, pgn)
     base = server_url.strip().rstrip("/")
     if not base:
         return
@@ -96,44 +115,6 @@ def post_game_result(
         },
         timeout=2.5,
     )
-
-
-def save_local_game(
-    white_player: str,
-    black_player: str,
-    winner: str,
-    termination: str,
-    mode: str,
-    pgn: str,
-) -> None:
-    from datetime import datetime, timezone
-
-    items = load_local_games()
-    items.insert(
-        0,
-        {
-            "white_player": white_player,
-            "black_player": black_player,
-            "winner": winner,
-            "termination": termination,
-            "mode": mode,
-            "pgn": pgn,
-            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
-        },
-    )
-    try:
-        LOCAL_HISTORY_PATH.write_text(json.dumps(items[:50], ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
-
-
-def load_local_games() -> list[dict]:
-    if not LOCAL_HISTORY_PATH.exists():
-        return []
-    try:
-        return json.loads(LOCAL_HISTORY_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return []
 
 
 def fetch_admin_overview(server_url: str) -> tuple[dict | None, str]:
@@ -157,3 +138,20 @@ def ban_user_account(server_url: str, username: str, banned: bool = True) -> tup
 def scan_game_on_server(server_url: str, game_id: int) -> tuple[dict | None, str]:
     base = server_url.strip().rstrip("/")
     return _post_json(f"{base}/api/admin/scan-game/{game_id}", {})
+
+
+def fetch_olap_openings(server_url: str, limit: int = 15) -> tuple[list[dict] | None, str]:
+    base = server_url.strip().rstrip("/")
+    if not base:
+        return None, "Thiếu địa chỉ Server"
+    res, err = _get_json(f"{base}/api/admin/olap/openings?limit={limit}")
+    if res is None:
+        return None, err
+    return res.get("openings", []), ""
+
+
+def run_sample_etl_on_server(server_url: str) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    if not base:
+        return None, "Thiếu địa chỉ Server"
+    return _post_json(f"{base}/api/admin/olap/run-sample-etl", {})

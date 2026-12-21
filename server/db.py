@@ -42,6 +42,9 @@ def init_db() -> None:
                 draws INTEGER NOT NULL DEFAULT 0,
                 role TEXT NOT NULL DEFAULT 'player',
                 is_banned INTEGER NOT NULL DEFAULT 0,
+                display_name TEXT NOT NULL DEFAULT '',
+                avatar_b64 TEXT NOT NULL DEFAULT '',
+                bio TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS games (
@@ -62,26 +65,35 @@ def init_db() -> None:
         )
         _ensure_column(conn, "users", "role", "TEXT NOT NULL DEFAULT 'player'")
         _ensure_column(conn, "users", "is_banned", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "users", "display_name", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "avatar_b64", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "bio", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "games", "is_cheat_flagged", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "games", "cheat_probability", "REAL NOT NULL DEFAULT 0.0")
         _ensure_column(conn, "games", "acpl", "REAL NOT NULL DEFAULT 0.0")
         _ensure_column(conn, "games", "engine_match_rate", "REAL NOT NULL DEFAULT 0.0")
 
-        # Seed tài khoản Admin mặc định để demo Admin View
-        admin_exists = conn.execute(
-            "SELECT 1 FROM users WHERE username = 'admin'"
-        ).fetchone()
-        if not admin_exists:
-            salt = secrets.token_hex(16)
-            pw_hash = _hash_password("admin123", salt)
-            now = datetime.now(timezone.utc).isoformat()
-            conn.execute(
-                """
-                INSERT INTO users (username, password_hash, salt, elo, role, created_at)
-                VALUES ('admin', ?, ?, 2000, 'admin', ?)
-                """,
-                (pw_hash, salt, now),
-            )
+        # Seed 3 tài khoản mặc định: 1 admin và 2 người chơi thường
+        seed_accounts = [
+            ("admin", "admin123", 2000, "admin", "Quản trị viên"),
+            ("player1", "123456", 1200, "player", "Người chơi 1"),
+            ("player2", "123456", 1200, "player", "Người chơi 2"),
+        ]
+        now = datetime.now(timezone.utc).isoformat()
+        for uname, raw_pw, elo, role, disp in seed_accounts:
+            exists = conn.execute(
+                "SELECT 1 FROM users WHERE username = ?", (uname,)
+            ).fetchone()
+            if not exists:
+                salt = secrets.token_hex(16)
+                pw_hash = _hash_password(raw_pw, salt)
+                conn.execute(
+                    """
+                    INSERT INTO users (username, password_hash, salt, elo, role, display_name, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (uname, pw_hash, salt, elo, role, disp, now),
+                )
 
 
 def _hash_password(password: str, salt: str) -> str:
@@ -90,11 +102,12 @@ def _hash_password(password: str, salt: str) -> str:
     ).hex()
 
 
-def register_user(username: str, password: str) -> tuple[dict | None, str]:
+def register_user(username: str, password: str, display_name: str = "") -> tuple[dict | None, str]:
     uname = username.strip()
     if len(uname) < 3 or len(password) < 4:
-        return None, "Tên đăng nhập >= 3 ký tự và mật khẩu >= 4 ký tự."
+        return None, "Tên đăng nhập cần ít nhất 3 ký tự và mật khẩu ít nhất 4 ký tự."
 
+    disp = display_name.strip() or uname
     salt = secrets.token_hex(16)
     pw_hash = _hash_password(password, salt)
     now = datetime.now(timezone.utc).isoformat()
@@ -102,12 +115,12 @@ def register_user(username: str, password: str) -> tuple[dict | None, str]:
     try:
         with closing(_get_conn()) as conn, conn:
             conn.execute(
-                "INSERT INTO users (username, password_hash, salt, created_at) VALUES (?, ?, ?, ?)",
-                (uname, pw_hash, salt, now),
+                "INSERT INTO users (username, password_hash, salt, display_name, created_at) VALUES (?, ?, ?, ?, ?)",
+                (uname, pw_hash, salt, disp, now),
             )
         return get_user(uname), ""
     except sqlite3.IntegrityError:
-        return None, f"Tài khoản '{uname}' đã tồn tại."
+        return None, f"Tài khoản {uname} đã tồn tại."
 
 
 def authenticate_user(username: str, password: str) -> tuple[dict | None, str]:
@@ -119,11 +132,14 @@ def authenticate_user(username: str, password: str) -> tuple[dict | None, str]:
     if row is None:
         return None, "Tài khoản không tồn tại."
     if _hash_password(password, row["salt"]) != row["password_hash"]:
-        return None, "Sai mật khẩu."
+        return None, "Mật khẩu không chính xác."
     if row["is_banned"]:
-        return None, "Tài khoản đã bị khóa do vi phạm Fair Play."
+        return None, "Tài khoản đã bị khóa do vi phạm quy định."
     return {
         "username": row["username"],
+        "display_name": row["display_name"] or row["username"],
+        "avatar_b64": row["avatar_b64"] or "",
+        "bio": row["bio"] or "",
         "elo": row["elo"],
         "wins": row["wins"],
         "losses": row["losses"],
@@ -135,10 +151,51 @@ def authenticate_user(username: str, password: str) -> tuple[dict | None, str]:
 def get_user(username: str) -> dict | None:
     with closing(_get_conn()) as conn:
         row = conn.execute(
-            "SELECT username, elo, wins, losses, draws, role, is_banned, created_at FROM users WHERE username = ?",
+            """
+            SELECT username, display_name, avatar_b64, bio, elo, wins, losses, draws, role, is_banned, created_at
+            FROM users WHERE username = ?
+            """,
             (username.strip(),),
         ).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    d = dict(row)
+    d["display_name"] = d.get("display_name") or d["username"]
+    d["avatar_b64"] = d.get("avatar_b64") or ""
+    d["bio"] = d.get("bio") or ""
+    return d
+
+
+def update_user_profile(
+    username: str,
+    display_name: str,
+    bio: str,
+    avatar_b64: str | None = None,
+) -> tuple[dict | None, str]:
+    uname = username.strip()
+    disp = display_name.strip()
+    if not disp:
+        return None, "Tên hiển thị không được để trống."
+    if len(disp) > 40:
+        return None, "Tên hiển thị tối đa 40 ký tự."
+    clean_bio = bio.strip()[:200]
+    if avatar_b64 is not None and len(avatar_b64) > 350_000:
+        return None, "Ảnh đại diện quá lớn, vui lòng chọn ảnh nhẹ hơn."
+
+    with closing(_get_conn()) as conn, conn:
+        if avatar_b64 is not None:
+            cur = conn.execute(
+                "UPDATE users SET display_name = ?, bio = ?, avatar_b64 = ? WHERE username = ?",
+                (disp, clean_bio, avatar_b64, uname),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE users SET display_name = ?, bio = ? WHERE username = ?",
+                (disp, clean_bio, uname),
+            )
+    if cur.rowcount == 0:
+        return None, "Không tìm thấy tài khoản."
+    return get_user(uname), ""
 
 
 def save_game(

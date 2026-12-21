@@ -56,7 +56,7 @@ class GameMenuDialog(QDialog):
     def __init__(
         self,
         parent: QWidget | None = None,
-        default_name: str = "Player",
+        default_name: str = "Người chơi",
     ) -> None:
         super().__init__(parent)
         self._default_name = default_name
@@ -88,8 +88,8 @@ class GameMenuDialog(QDialog):
         mode_label.setFont(QFont("Arial", 11, QFont.Bold))
         root.addWidget(mode_label)
 
-        self._rb_match = QRadioButton("Người vs Người")
-        self._rb_pve   = QRadioButton("Người vs Máy")
+        self._rb_match = QRadioButton("Người đấu người")
+        self._rb_pve   = QRadioButton("Người đấu máy")
         self._rb_room  = QRadioButton("Tự tạo bàn đấu")
         self._rb_match.setChecked(True)
 
@@ -115,21 +115,14 @@ class GameMenuDialog(QDialog):
         root.addWidget(self._sep())
 
         self._match_section = QWidget()
-        m_lay = QVBoxLayout(self._match_section)
-        m_lay.setContentsMargins(0, 0, 0, 0)
-        m_lay.setSpacing(6)
-        m_desc = QLabel("Hệ thống tự tìm đối thủ ngẫu nhiên và ghép nối trực tiếp P2P.")
-        m_desc.setStyleSheet("color: #bababa; font-size: 12px;")
-        m_desc.setWordWrap(True)
-        m_lay.addWidget(m_desc)
-        root.addWidget(self._match_section)
+        self._match_section.setVisible(False)
 
         self._ai_section = QWidget()
         ai_layout = QVBoxLayout(self._ai_section)
         ai_layout.setContentsMargins(0, 0, 0, 0)
         ai_layout.setSpacing(8)
 
-        level_label = QLabel("Cấp độ AI:")
+        level_label = QLabel("Cấp độ máy")
         level_label.setFont(QFont("Arial", 11, QFont.Bold))
         ai_layout.addWidget(level_label)
 
@@ -174,7 +167,7 @@ class GameMenuDialog(QDialog):
         r_layout.addWidget(self._rb_join)
 
         self._room_code_input = QLineEdit()
-        self._room_code_input.setPlaceholderText("Nhập mã phòng 6 ký tự...")
+        self._room_code_input.setPlaceholderText("Nhập mã phòng 6 ký tự")
         self._room_code_input.setMaxLength(8)
         self._room_code_input.setVisible(False)
         r_layout.addWidget(self._room_code_input)

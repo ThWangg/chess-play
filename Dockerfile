@@ -6,6 +6,8 @@ COPY server/requirements.txt ./server/requirements.txt
 RUN pip install --no-cache-dir -r server/requirements.txt
 
 COPY server ./server
+COPY ai_anti_cheat ./ai_anti_cheat
+COPY dwh_etl ./dwh_etl
 
 ENV PORT=8000
 EXPOSE 8000

@@ -345,9 +345,12 @@ class BoardWidget(QWidget):
         painter.drawPath(path)
 
     def _draw_coordinates(self, painter: QPainter) -> None:
-        sz    = self._sq_size
-        font  = QFont("Segoe UI", max(7, int(sz * 0.19)), QFont.Bold)
+        sz = self._sq_size
+        font = QFont("Segoe UI")
+        font.setBold(True)
+        font.setPixelSize(max(9, int(sz * 0.165)))
         painter.setFont(font)
+        pad = max(2.5, sz * 0.055)
         files = "abcdefgh"
         ranks = "12345678"
 
@@ -360,8 +363,9 @@ class BoardWidget(QWidget):
             is_light_f = (chess.square_file(sq_f) + chess.square_rank(sq_f)) % 2 == 1
             painter.setPen(CLR_DARK if is_light_f else CLR_LIGHT)
             painter.drawText(
-                QRectF(bx + sz * 0.60, by + sz * 0.60, sz * 0.37, sz * 0.37),
-                Qt.AlignCenter, files[sq_col],
+                QRectF(bx, by, sz - pad, sz - pad * 0.7),
+                Qt.AlignRight | Qt.AlignBottom,
+                files[sq_col],
             )
 
             sq_r = chess.square(0 if not self._flip else 7, sq_row)
@@ -369,8 +373,9 @@ class BoardWidget(QWidget):
             is_light_r = (chess.square_file(sq_r) + chess.square_rank(sq_r)) % 2 == 1
             painter.setPen(CLR_DARK if is_light_r else CLR_LIGHT)
             painter.drawText(
-                QRectF(lx + sz * 0.03, ly + sz * 0.03, sz * 0.35, sz * 0.35),
-                Qt.AlignCenter, ranks[sq_row],
+                QRectF(lx + pad, ly + pad * 0.7, sz - pad, sz - pad),
+                Qt.AlignLeft | Qt.AlignTop,
+                ranks[sq_row],
             )
 
     def mousePressEvent(self, event) -> None:

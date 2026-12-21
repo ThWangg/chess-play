@@ -9,6 +9,8 @@ from pydantic import BaseModel
 import socketio
 
 from ai_anti_cheat.scanner import scan_game_for_cheats
+from dwh_etl.etl_lichess import SAMPLE_LICHESS_PGN, run_etl_from_pgn_text
+from dwh_etl.olap_queries import get_elo_bracket_summary, get_opening_stats
 from server import db
 from server.room_manager import Room, RoomManager
 
@@ -20,6 +22,13 @@ manager = RoomManager()
 class AuthRequest(BaseModel):
     username: str
     password: str
+    display_name: str = ""
+
+
+class ProfileUpdateRequest(BaseModel):
+    display_name: str
+    bio: str = ""
+    avatar_b64: str | None = None
 
 
 class GameRecordRequest(BaseModel):
@@ -33,7 +42,7 @@ class GameRecordRequest(BaseModel):
 
 @fastapi_app.post("/api/register")
 async def api_register(req: AuthRequest) -> dict:
-    user, err = db.register_user(req.username, req.password)
+    user, err = db.register_user(req.username, req.password, req.display_name)
     if err or user is None:
         raise HTTPException(status_code=400, detail=err)
     return {"user": user}
@@ -54,6 +63,19 @@ async def api_profile(username: str) -> dict:
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
     games = db.get_user_games(username)
     return {"user": user, "games": games}
+
+
+@fastapi_app.post("/api/profile/{username}")
+async def api_update_profile(username: str, req: ProfileUpdateRequest) -> dict:
+    user, err = db.update_user_profile(
+        username=username,
+        display_name=req.display_name,
+        bio=req.bio,
+        avatar_b64=req.avatar_b64,
+    )
+    if err or user is None:
+        raise HTTPException(status_code=400, detail=err)
+    return {"user": user}
 
 
 class BanRequest(BaseModel):
@@ -132,6 +154,20 @@ async def api_admin_scan_game(game_id: int) -> dict:
         engine_match_rate=res["top1_match_rate"],
     )
     return {"game_id": game_id, **res}
+
+
+@fastapi_app.get("/api/admin/olap/openings")
+async def api_admin_olap_openings(limit: int = 15) -> dict:
+    return {
+        "openings": get_opening_stats(limit=limit),
+        "elo_brackets": get_elo_bracket_summary(),
+    }
+
+
+@fastapi_app.post("/api/admin/olap/run-sample-etl")
+async def api_admin_run_sample_etl() -> dict:
+    loaded = run_etl_from_pgn_text(SAMPLE_LICHESS_PGN, use_multiprocessing=False)
+    return {"loaded": loaded, "openings": get_opening_stats(limit=15)}
 
 
 @fastapi_app.get("/health")

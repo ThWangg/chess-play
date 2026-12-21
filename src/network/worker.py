@@ -142,7 +142,7 @@ class NetworkWorker(QThread):
 
     def run(self) -> None:
         if not _HAS_WEBRTC:
-            self.error_occurred.emit("Thiếu thư viện aiortc để chạy P2P thuần. Hãy chạy: pip install aiortc")
+            self.error_occurred.emit("Thiếu thư viện kết nối trực tiếp trên máy.")
             return
 
         self._loop = asyncio.new_event_loop()
@@ -185,7 +185,7 @@ class NetworkWorker(QThread):
         async def disconnect() -> None:
             self._log("[SIG] Disconnected from Signaling Server")
             if not self._stop_event.is_set() and not self._p2p_ready and not self._had_match:
-                self.opponent_left.emit("Mất kết nối tới Signaling Server.")
+                self.opponent_left.emit("Mất kết nối tới Server.")
 
         @sio.on("room_created")
         async def on_room_created(data: dict) -> None:
@@ -217,7 +217,7 @@ class NetworkWorker(QThread):
             self._log(
                 f"[SIG] match_found: room={self._room_code}, color={color}, opp={opponent}, initiator={self._is_initiator}"
             )
-            self.transport_changed.emit("Đang thiết lập kênh WebRTC P2P...")
+            self.transport_changed.emit("Đang thiết lập kết nối")
             self.match_found.emit(self._room_code, color, opponent)
             asyncio.create_task(self._setup_webrtc(self._is_initiator, is_restart=False))
             asyncio.create_task(self._handshake_watchdog())
@@ -248,7 +248,7 @@ class NetworkWorker(QThread):
             )
         except Exception as exc:
             self.error_occurred.emit(
-                f"Không thể kết nối tới Signaling Server ({self._server_url}):\n{exc}"
+                f"Không thể kết nối tới Server: {exc}"
             )
             return
 
@@ -268,7 +268,7 @@ class NetworkWorker(QThread):
         self._relay_fallback = True
         self._restarting = False
         self._log(f"[NET] Relay Fallback activated: {reason}")
-        self.transport_changed.emit("Socket.io Relay (NAT Fallback)")
+        self.transport_changed.emit("Chuyển tiếp qua Server")
         self.p2p_ready.emit()
 
     async def _handshake_watchdog(self) -> None:
@@ -285,7 +285,7 @@ class NetworkWorker(QThread):
                 {"room_code": self._room_code, "payload": payload},
             )
         else:
-            self.error_occurred.emit("Kênh P2P WebRTC chưa sẵn sàng hoặc đang nối lại (ICE Restart).")
+            self.error_occurred.emit("Kết nối trực tiếp chưa sẵn sàng hoặc đang nối lại.")
 
     async def _ping_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -309,7 +309,7 @@ class NetworkWorker(QThread):
             self._restarting = False
             self._restart_attempts = 0
             self._log(f"[DC] DataChannel '{dc.label}' OPEN (P2P ready)")
-            self.transport_changed.emit("WebRTC P2P Direct")
+            self.transport_changed.emit("Kết nối trực tiếp")
             self.p2p_ready.emit()
             if is_restart:
                 try:
@@ -327,7 +327,7 @@ class NetworkWorker(QThread):
             self._p2p_ready = False
             self._log("[DC] DataChannel CLOSED")
             if not self._stop_event.is_set() and not self._restarting:
-                self.transport_changed.emit("Kênh P2P đã đóng")
+                self.transport_changed.emit("Kết nối đã đóng")
                 if was_ready:
                     self.opponent_left.emit("Đối thủ đã thoát khỏi phòng.")
 
@@ -386,7 +386,7 @@ class NetworkWorker(QThread):
                 sent_ts = int(payload.get("ts", 0))
                 if sent_ts > 0:
                     rtt = max(1, int(time.monotonic() * 1000) - sent_ts)
-                    self.transport_changed.emit(f"WebRTC P2P Direct (RTT: {rtt} ms)")
+                    self.transport_changed.emit(f"Kết nối trực tiếp - Độ trễ {rtt} mili giây")
         except Exception:
             pass
 
@@ -413,7 +413,7 @@ class NetworkWorker(QThread):
         self._restarting = True
         self._p2p_ready = False
         self._restart_attempts += 1
-        msg = f"Mạng gián đoạn - Đang ICE Restart lần {self._restart_attempts}/3..."
+        msg = f"Mạng gián đoạn - Đang kết nối lại lần {self._restart_attempts}/3"
         self.reconnecting.emit(msg)
         self.transport_changed.emit(msg)
 
@@ -506,7 +506,7 @@ class NetworkWorker(QThread):
                     self._log(f"[SIG] Sent {sig_type}")
         except Exception as exc:
             self._restarting = False
-            self.error_occurred.emit(f"Lỗi khởi tạo WebRTC P2P: {exc}")
+            self.error_occurred.emit(f"Lỗi khởi tạo kết nối trực tiếp: {exc}")
 
     async def _flush_pending_ice(self) -> None:
         if not self._pc or not self._pc.remoteDescription:
@@ -587,4 +587,4 @@ class NetworkWorker(QThread):
         except Exception as exc:
             self._restarting = False
             self._log(f"[ERR] _handle_webrtc_signal ({data.get('type')}): {type(exc).__name__}: {exc}")
-            self.error_occurred.emit(f"Lỗi trao đổi tín hiệu WebRTC: {exc}")
+            self.error_occurred.emit(f"Lỗi trao đổi tín hiệu kết nối: {exc}")

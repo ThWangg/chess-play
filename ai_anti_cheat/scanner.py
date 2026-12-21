@@ -21,7 +21,11 @@ def _get_bundle() -> dict:
     if _CACHED_BUNDLE is None:
         if not MODEL_PATH.exists():
             train_and_save_model(MODEL_PATH)
-        _CACHED_BUNDLE = joblib.load(MODEL_PATH)
+        try:
+            _CACHED_BUNDLE = joblib.load(MODEL_PATH)
+        except Exception:
+            train_and_save_model(MODEL_PATH)
+            _CACHED_BUNDLE = joblib.load(MODEL_PATH)
     return _CACHED_BUNDLE
 
 

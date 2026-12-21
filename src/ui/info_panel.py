@@ -45,7 +45,7 @@ class InfoPanel(QWidget):
         root.setSpacing(8)
         root.setContentsMargins(12, 12, 12, 12)
 
-        self._mode_label = QLabel("Người vs Máy")
+        self._mode_label = QLabel("Người đấu máy")
         self._mode_label.setAlignment(Qt.AlignCenter)
         self._mode_label.setFont(QFont("Arial", 10, QFont.Bold))
         self._mode_label.setStyleSheet("color: #bababa; background: transparent;")
@@ -96,7 +96,7 @@ class InfoPanel(QWidget):
         root.addWidget(hist_label)
 
         self._move_table = QTableWidget(0, 3)
-        self._move_table.setHorizontalHeaderLabels(["#", "Trắng", "Đen"])
+        self._move_table.setHorizontalHeaderLabels(["Lượt", "Trắng", "Đen"])
         self._move_table.verticalHeader().setVisible(False)
         self._move_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._move_table.setSelectionMode(QTableWidget.NoSelection)
@@ -133,7 +133,7 @@ class InfoPanel(QWidget):
         chat_lay.setContentsMargins(0, 4, 0, 0)
         chat_lay.setSpacing(4)
 
-        chat_lbl = QLabel("Chat P2P")
+        chat_lbl = QLabel("Trò chuyện")
         chat_lbl.setFont(QFont("Arial", 9, QFont.Bold))
         chat_lbl.setStyleSheet("color: #bababa; background: transparent;")
         chat_lay.addWidget(chat_lbl)
@@ -157,7 +157,7 @@ class InfoPanel(QWidget):
         chat_row = QHBoxLayout()
         chat_row.setSpacing(4)
         self._chat_input = QLineEdit()
-        self._chat_input.setPlaceholderText("Nhắn trực tiếp P2P...")
+        self._chat_input.setPlaceholderText("Nhập tin nhắn")
         self._chat_input.setStyleSheet("""
             QLineEdit {
                 background-color: #302e2b; color: #ffffff;
@@ -236,7 +236,7 @@ class InfoPanel(QWidget):
         self._btn_resign.clicked.connect(self.resign_clicked)
         root.addWidget(self._btn_resign)
 
-        self._btn_reconnect = QPushButton("Nối lại P2P")
+        self._btn_reconnect = QPushButton("Kết nối lại")
         self._btn_reconnect.setStyleSheet(_BTN)
         self._btn_reconnect.clicked.connect(self.ice_restart_clicked)
         self._btn_reconnect.setVisible(False)
@@ -256,7 +256,7 @@ class InfoPanel(QWidget):
         self._chat_list.clear()
 
     def set_pve_mode(self, level_name: str) -> None:
-        self._mode_label.setText(f"Người vs Máy | {level_name}")
+        self._mode_label.setText(f"Người đấu máy - {level_name}")
         self._sub_label.setVisible(True)
         self._btn_copy_room.setVisible(False)
         self._chat_container.setVisible(False)
@@ -280,11 +280,11 @@ class InfoPanel(QWidget):
         room_code: str,
         opponent_name: str,
         my_color: chess.Color,
-        transport: str = "Đang kết nối P2P...",
+        transport: str = "Đang thiết lập kết nối",
     ) -> None:
         side = "Trắng" if my_color == chess.WHITE else "Đen"
         self._mode_label.setText(
-            f"Online P2P | Phòng: {room_code}\nBạn: {side} vs {opponent_name}"
+            f"Trực tuyến - Phòng {room_code}\nBạn cầm {side} đấu {opponent_name}"
         )
         self._sub_label.setVisible(True)
         self._btn_copy_room.setVisible(False)
@@ -309,7 +309,7 @@ class InfoPanel(QWidget):
     def _get_status(self, board: chess.Board) -> str:
         if board.is_checkmate():
             winner = "Trắng" if board.turn == chess.BLACK else "Đen"
-            return f"Chiếu bí! {winner} thắng."
+            return f"Chiếu bí - {winner} thắng"
         if board.is_stalemate():
             return "Hòa cờ - Hết nước đi"
         if board.is_insufficient_material():
@@ -321,7 +321,7 @@ class InfoPanel(QWidget):
         if board.is_fifty_moves():
             return "Hòa cờ - 50 nước"
         if board.is_check():
-            return "Chiếu tướng!"
+            return "Chiếu tướng"
         return ""
 
     def add_move(self, san: str, fullmove: int, is_white: bool) -> None:
