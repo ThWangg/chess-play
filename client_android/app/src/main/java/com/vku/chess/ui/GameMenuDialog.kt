@@ -43,7 +43,7 @@ data class GameConfig(
     val aiLevel: Int = AiLevel.MEDIUM,
     val humanSide: Side = Side.WHITE,
     val timeSeconds: Int = 600,
-    val playerName: String = "AndroidPlayer",
+    val playerName: String = "Người chơi",
     val roomAction: String = "create",
     val roomCode: String = ""
 )
@@ -90,10 +90,10 @@ fun GameMenuDialog(
             ) {
                 Text("Chế độ:", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
 
-                ModeRadioItem("Người vs Người", mode == GameMode.ONLINE_MATCH, Modifier.fillMaxWidth()) {
+                ModeRadioItem("Người đấu người", mode == GameMode.ONLINE_MATCH, Modifier.fillMaxWidth()) {
                     mode = GameMode.ONLINE_MATCH
                 }
-                ModeRadioItem("Người vs Máy", mode == GameMode.PVE, Modifier.fillMaxWidth()) {
+                ModeRadioItem("Người đấu máy", mode == GameMode.PVE, Modifier.fillMaxWidth()) {
                     mode = GameMode.PVE
                 }
                 ModeRadioItem("Tự tạo bàn đấu", mode == GameMode.ONLINE_ROOM, Modifier.fillMaxWidth()) {
@@ -115,16 +115,10 @@ fun GameMenuDialog(
                 HorizontalDivider(color = ChessColors.ButtonNormal)
 
                 when (mode) {
-                    GameMode.ONLINE_MATCH -> {
-                        Text(
-                            text = "Hệ thống tự tìm đối thủ ngẫu nhiên và ghép nối trực tiếp P2P.",
-                            color = ChessColors.TextMuted,
-                            fontSize = 13.sp
-                        )
-                    }
+                    GameMode.ONLINE_MATCH -> {}
 
                     GameMode.PVE -> {
-                        Text("Cấp độ AI:", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Cấp độ máy", color = ChessColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         AiLevel.LABELS.forEach { (lvl, label) ->
                             ModeRadioItem(label, aiLevel == lvl, Modifier.fillMaxWidth()) {
                                 aiLevel = lvl

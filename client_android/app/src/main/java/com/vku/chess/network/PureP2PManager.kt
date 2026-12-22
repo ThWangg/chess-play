@@ -171,7 +171,7 @@ class PureP2PManager(
                 val detail = args.firstOrNull()?.toString() ?: "Không thể kết nối server"
                 log("[SIG] CONNECT_ERROR: $detail")
                 if (!hadMatch) {
-                    onError("Lỗi kết nối Signaling ($cleanUrl): $detail")
+                    onError("Lỗi kết nối Server: $detail")
                 }
             }
 
@@ -274,7 +274,7 @@ class PureP2PManager(
         restarting = true
         isP2POpen = false
         restartAttempts += 1
-        onReconnecting("Mạng gián đoạn - Đang ICE Restart lần $restartAttempts/3...")
+        onReconnecting("Mạng gián đoạn - Đang kết nối lại lần $restartAttempts/3")
 
         val sio = socket
         if (sio != null && !sio.connected()) {
@@ -451,7 +451,7 @@ class PureP2PManager(
         peerConnection = pc
         if (pc == null) {
             restarting = false
-            onError("Không thể khởi tạo WebRTC PeerConnection.")
+            onError("Không thể khởi tạo kết nối trực tiếp.")
             return
         }
 
@@ -665,7 +665,7 @@ class PureP2PManager(
             sio.emit("p2p_relay", JSONObject().put("room_code", roomCode).put("payload", json))
             return
         }
-        if (!quiet) onError("Kênh P2P WebRTC chưa sẵn sàng hoặc đang nối lại (ICE Restart).")
+        if (!quiet) onError("Kết nối trực tiếp chưa sẵn sàng hoặc đang nối lại.")
     }
 
     fun sendMove(uci: String, seq: Int, fen: String) = sendRawJson(

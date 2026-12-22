@@ -328,7 +328,7 @@ private fun DrawScope.drawCoordinates(
 ) {
     val files = "abcdefgh"
     val ranks = "12345678"
-    val fontSizeSp = (sqSize * 0.22f / density).coerceIn(8f, 12f).sp
+    val fontSizeSp = (sqSize * 0.165f / density).coerceIn(7f, 10f).sp
 
     for (i in 0..7) {
         val fileIdx = if (!flip) i else 7 - i

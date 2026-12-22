@@ -35,7 +35,11 @@ data class MoveRow(
 
 data class PlayerBarState(
     val name: String,
+    val username: String = "",
     val elo: Int? = null,
+    val avatarB64: String = "",
+    val isBot: Boolean = false,
+    val clickable: Boolean = false,
     val capturedSummary: String = "",
     val secondsLeft: Int? = null,
     val isActive: Boolean = false
@@ -49,7 +53,7 @@ data class ChessUiState(
     val lastMove: Move? = null,
     val turnText: String = "Lượt: Trắng",
     val statusText: String = "",
-    val modeBadge: String = "Người vs Máy | Trung bình",
+    val modeBadge: String = "Người đấu máy - Trung bình",
     val moveRows: List<MoveRow> = emptyList(),
     val chatMessages: List<Pair<String, String>> = emptyList(),
     val p2pLogs: List<String> = emptyList(),
@@ -59,14 +63,28 @@ data class ChessUiState(
     val isAiThinking: Boolean = false,
     val showMenu: Boolean = false,
     val showAuthDialog: Boolean = false,
+    val authInitialTab: Int = 0,
+    val showLogoutConfirm: Boolean = false,
     val showDrawConfirm: Boolean = false,
     val showRematchConfirm: Boolean = false,
     val currentTab: Int = 0,
     val lastConfig: GameConfig = GameConfig(mode = GameMode.PVE),
     val userProfile: UserProfile? = null,
+    val opponentProfile: UserProfile? = null,
+    val inspectedProfile: Pair<UserProfile, List<GameRecord>>? = null,
     val authError: String = "",
     val profileGames: List<GameRecord> = emptyList(),
-    val topBar: PlayerBarState = PlayerBarState("Máy - Trung bình", elo = 1200),
+    val isLoadingProfile: Boolean = false,
+    val playersList: List<UserProfile> = emptyList(),
+    val playersPage: Int = 1,
+    val playersTotalPages: Int = 1,
+    val playersTotal: Int = 0,
+    val playersSearch: String = "",
+    val playersSort: String = "elo",
+    val playersError: String = "",
+    val isLoadingPlayers: Boolean = false,
+    val toastMessage: String? = null,
+    val topBar: PlayerBarState = PlayerBarState("Máy - Trung bình", elo = 1200, isBot = true),
     val bottomBar: PlayerBarState = PlayerBarState("Bạn", elo = 1200)
 )
 
@@ -90,6 +108,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
     private var whiteSec = 600
     private var blackSec = 600
     private var clockJob: Job? = null
+    private var toastJob: Job? = null
 
     private val _uiState = MutableStateFlow(ChessUiState())
     val uiState: StateFlow<ChessUiState> = _uiState.asStateFlow()
@@ -104,8 +123,8 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 onlineRoomCode = code
                 _uiState.update {
                     it.copy(
-                        modeBadge = "Phòng bạn bè: $code",
-                        statusText = "Mã phòng: $code - Gửi mã này cho bạn bè để vào bàn."
+                        modeBadge = "Phòng bạn bè - $code",
+                        statusText = "Mã phòng $code - Gửi mã này cho bạn bè để vào bàn."
                     )
                 }
             }
@@ -134,11 +153,19 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                         chatMessages = emptyList(),
                         gameOverMessage = null,
                         isGameOver = false,
-                        modeBadge = "Online P2P | Phòng $roomCode | Bạn: $sideLabel vs $opponent",
-                        statusText = "Đã ghép trận. Đang thiết lập kênh WebRTC P2P..."
+                        opponentProfile = null,
+                        modeBadge = "Trực tuyến - Phòng $roomCode - Cầm $sideLabel",
+                        statusText = "Đã ghép trận. Đang thiết lập kết nối..."
                     )
                 }
                 refreshBarsAndStatus()
+                viewModelScope.launch {
+                    val (oppUser, _, _) = AuthApi.fetchProfile(ServerConfig.DEFAULT_URL, opponent)
+                    if (oppUser != null) {
+                        _uiState.update { it.copy(opponentProfile = oppUser) }
+                        refreshBarsAndStatus()
+                    }
+                }
             }
         },
         onP2PReady = {
@@ -147,7 +174,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         allowedSide = onlineMySide,
-                        statusText = "Kênh P2P đã sẵn sàng"
+                        statusText = "Kết nối trực tiếp đã sẵn sàng"
                     )
                 }
                 startClockIfNeeded()
@@ -157,7 +184,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         onLatencyUpdated = { rttMs ->
             viewModelScope.launch(Dispatchers.Main) {
                 _uiState.update {
-                    it.copy(modeBadge = "Online P2P | Phòng $onlineRoomCode | RTT: $rttMs ms")
+                    it.copy(modeBadge = "Trực tuyến - Phòng $onlineRoomCode - Độ trễ $rttMs mili giây")
                 }
             }
         },
@@ -185,10 +212,11 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         },
         onOpponentResigned = {
             viewModelScope.launch(Dispatchers.Main) {
+                val oppDisp = _uiState.value.opponentProfile?.displayName ?: onlineOpponentName
                 finishGame(
                     winner = if (onlineMySide == Side.WHITE) "white" else "black",
                     termination = "Resign",
-                    dialogMsg = "Đối thủ ($onlineOpponentName) đã đầu hàng. Bạn thắng."
+                    dialogMsg = "Đối thủ $oppDisp đã đầu hàng. Bạn giành chiến thắng."
                 )
             }
         },
@@ -252,9 +280,25 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         refreshBarsAndStatus()
     }
 
+    fun showToast(message: String) {
+        toastJob?.cancel()
+        _uiState.update { it.copy(toastMessage = message) }
+        toastJob = viewModelScope.launch {
+            delay(2800L)
+            _uiState.update { it.copy(toastMessage = null) }
+        }
+    }
+
     fun selectTab(tab: Int) {
+        if (tab == 2 && _uiState.value.userProfile == null) {
+            openAuthDialog(initialTab = 0)
+            return
+        }
         _uiState.update { it.copy(currentTab = tab) }
-        if (tab == 1) refreshProfile()
+        when (tab) {
+            1 -> loadPlayers()
+            2 -> refreshProfile()
+        }
     }
 
     fun openMenu() = _uiState.update { it.copy(showMenu = true) }
@@ -262,25 +306,38 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
     fun openLogDialog() = _uiState.update { it.copy(showLogDialog = true) }
     fun closeLogDialog() = _uiState.update { it.copy(showLogDialog = false) }
     fun clearLogs() = _uiState.update { it.copy(p2pLogs = emptyList()) }
-    fun openAuthDialog() = _uiState.update { it.copy(showAuthDialog = true, authError = "") }
+    fun openAuthDialog(initialTab: Int = 0) = _uiState.update {
+        it.copy(showAuthDialog = true, authInitialTab = initialTab, authError = "")
+    }
     fun closeAuthDialog() = _uiState.update { it.copy(showAuthDialog = false, authError = "") }
     fun dismissGameOver() = _uiState.update { it.copy(gameOverMessage = null) }
+    fun requestLogout() = _uiState.update { it.copy(showLogoutConfirm = true) }
+    fun cancelLogout() = _uiState.update { it.copy(showLogoutConfirm = false) }
+    fun dismissInspectedProfile() = _uiState.update { it.copy(inspectedProfile = null) }
 
-    fun logout() {
+    fun confirmLogout() {
         _uiState.update {
             it.copy(
+                showLogoutConfirm = false,
                 userProfile = null,
-                lastConfig = it.lastConfig.copy(playerName = "AndroidPlayer"),
+                currentTab = if (it.currentTab == 2) 0 else it.currentTab,
+                lastConfig = it.lastConfig.copy(playerName = "Người chơi"),
                 profileGames = emptyList()
             )
         }
         refreshBarsAndStatus()
+        showToast("Đã đăng xuất tài khoản")
     }
 
-    fun loginOrRegister(username: String, password: String, isRegister: Boolean) {
+    fun loginOrRegister(
+        username: String,
+        password: String,
+        isRegister: Boolean,
+        displayName: String = ""
+    ) {
         viewModelScope.launch {
             val (user, err) = if (isRegister) {
-                AuthApi.register(ServerConfig.DEFAULT_URL, username, password)
+                AuthApi.register(ServerConfig.DEFAULT_URL, username, password, displayName)
             } else {
                 AuthApi.login(ServerConfig.DEFAULT_URL, username, password)
             }
@@ -297,15 +354,129 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 refreshBarsAndStatus()
                 refreshProfile()
+                showToast("Xin chào ${user.displayName}")
             }
         }
     }
 
     fun refreshProfile() {
         val uname = _uiState.value.userProfile?.username ?: return
+        _uiState.update { it.copy(isLoadingProfile = true) }
         viewModelScope.launch {
-            val (u, games, _) = AuthApi.fetchProfile(ServerConfig.DEFAULT_URL, uname)
-            _uiState.update { it.copy(userProfile = u ?: it.userProfile, profileGames = games) }
+            val (u, games, err) = AuthApi.fetchProfile(ServerConfig.DEFAULT_URL, uname)
+            _uiState.update {
+                it.copy(
+                    isLoadingProfile = false,
+                    userProfile = u ?: it.userProfile,
+                    profileGames = games
+                )
+            }
+            if (u == null && err.isNotBlank()) {
+                showToast(err)
+            } else {
+                refreshBarsAndStatus()
+            }
+        }
+    }
+
+    fun updateMyProfile(displayName: String, bio: String, avatarB64: String?) {
+        val uname = _uiState.value.userProfile?.username ?: return
+        val cleanName = displayName.trim()
+        if (cleanName.isEmpty()) {
+            showToast("Tên hiển thị không được để trống")
+            return
+        }
+        viewModelScope.launch {
+            val (updated, err) = AuthApi.updateProfile(
+                serverUrl = ServerConfig.DEFAULT_URL,
+                username = uname,
+                displayName = cleanName,
+                bio = bio.trim(),
+                avatarB64 = avatarB64
+            )
+            if (updated == null) {
+                showToast(err.ifBlank { "Không thể lưu hồ sơ" })
+            } else {
+                _uiState.update { it.copy(userProfile = updated) }
+                refreshBarsAndStatus()
+                showToast("Đã cập nhật hồ sơ thành công")
+            }
+        }
+    }
+
+    fun setPlayersSearch(query: String) {
+        _uiState.update { it.copy(playersSearch = query, playersPage = 1) }
+        loadPlayers()
+    }
+
+    fun setPlayersSort(sort: String) {
+        _uiState.update { it.copy(playersSort = sort, playersPage = 1) }
+        loadPlayers()
+    }
+
+    fun prevPlayersPage() {
+        val cur = _uiState.value.playersPage
+        if (cur > 1) {
+            _uiState.update { it.copy(playersPage = cur - 1) }
+            loadPlayers()
+        }
+    }
+
+    fun nextPlayersPage() {
+        val st = _uiState.value
+        if (st.playersPage < st.playersTotalPages) {
+            _uiState.update { it.copy(playersPage = st.playersPage + 1) }
+            loadPlayers()
+        }
+    }
+
+    fun loadPlayers() {
+        val st = _uiState.value
+        _uiState.update { it.copy(isLoadingPlayers = true, playersError = "") }
+        viewModelScope.launch {
+            val (pageData, err) = AuthApi.fetchPlayers(
+                serverUrl = ServerConfig.DEFAULT_URL,
+                page = st.playersPage,
+                pageSize = 50,
+                search = st.playersSearch,
+                sort = st.playersSort
+            )
+            if (pageData == null) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingPlayers = false,
+                        playersError = err.ifBlank { "Không thể tải danh sách người chơi từ Server." }
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isLoadingPlayers = false,
+                        playersError = "",
+                        playersList = pageData.players,
+                        playersPage = pageData.page,
+                        playersTotalPages = pageData.totalPages,
+                        playersTotal = pageData.total
+                    )
+                }
+            }
+        }
+    }
+
+    fun inspectPlayer(username: String) {
+        val clean = username.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val (user, games, err) = AuthApi.fetchProfile(ServerConfig.DEFAULT_URL, clean)
+            if (user == null) {
+                showToast(err.ifBlank { "Không tìm thấy hồ sơ người chơi" })
+            } else {
+                if (clean == onlineOpponentName) {
+                    _uiState.update { it.copy(opponentProfile = user) }
+                    refreshBarsAndStatus()
+                }
+                _uiState.update { it.copy(inspectedProfile = user to games) }
+            }
         }
     }
 
@@ -354,7 +525,8 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                         gameOverMessage = null,
                         isGameOver = false,
                         isAiThinking = false,
-                        modeBadge = "Người vs Máy | $lvlName"
+                        opponentProfile = null,
+                        modeBadge = "Người đấu máy - $lvlName"
                     )
                 }
                 startClockIfNeeded()
@@ -364,7 +536,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
 
             GameMode.ONLINE_MATCH, GameMode.ONLINE_ROOM -> {
                 val action = if (config.mode == GameMode.ONLINE_MATCH) "quick" else config.roomAction
-                val waitMsg = if (action == "quick") "Đang tìm đối thủ ngẫu nhiên..." else "Đang kết nối..."
+                val waitMsg = if (action == "quick") "Đang tìm đối thủ ngẫu nhiên..." else "Đang kết nối Server..."
                 _uiState.update {
                     it.copy(
                         showMenu = false,
@@ -380,6 +552,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                         gameOverMessage = null,
                         isGameOver = false,
                         isAiThinking = false,
+                        opponentProfile = null,
                         modeBadge = "Đang kết nối...",
                         statusText = waitMsg
                     )
@@ -399,7 +572,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         if (isOnlineMode() && onlineP2PReady) {
             p2pManager.sendRematchOffer()
             _uiState.update {
-                it.copy(gameOverMessage = null, statusText = "Đã gửi lời đề nghị tái đấu...")
+                it.copy(gameOverMessage = null, statusText = "Đã gửi lời đề nghị tái đấu")
             }
         } else {
             startFromConfig(_uiState.value.lastConfig)
@@ -422,7 +595,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 gameOverMessage = null,
                 isGameOver = false,
                 showRematchConfirm = false,
-                modeBadge = "Online P2P | Phòng $onlineRoomCode | Bạn: $sideLabel vs $onlineOpponentName",
+                modeBadge = "Trực tuyến - Phòng $onlineRoomCode - Cầm $sideLabel",
                 statusText = "Ván tái đấu đã bắt đầu."
             )
         }
@@ -449,13 +622,13 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 if (board.sideToMove == Side.WHITE) {
                     whiteSec = (whiteSec - 1).coerceAtLeast(0)
                     if (whiteSec == 0) {
-                        finishGame("black", "Timeout", "Hết giờ! Đen thắng.")
+                        finishGame("black", "Timeout", "Hết giờ - Đen thắng.")
                         break
                     }
                 } else {
                     blackSec = (blackSec - 1).coerceAtLeast(0)
                     if (blackSec == 0) {
-                        finishGame("white", "Timeout", "Hết giờ! Trắng thắng.")
+                        finishGame("white", "Timeout", "Hết giờ - Trắng thắng.")
                         break
                     }
                 }
@@ -489,7 +662,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
     fun sendP2PChat(text: String) {
         val clean = text.trim()
         if (clean.isEmpty() || !isOnlineMode() || !onlineP2PReady) return
-        val myName = _uiState.value.userProfile?.username ?: "Bạn"
+        val myName = _uiState.value.userProfile?.displayName ?: "Bạn"
         p2pManager.sendChat(clean)
         _uiState.update { it.copy(chatMessages = it.chatMessages + (myName to clean)) }
     }
@@ -504,7 +677,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         if (!onlineGameActive || _uiState.value.isGameOver) return
         val expectedSeq = moveStack.size + 1
         if (seq > 0 && seq != expectedSeq) {
-            _uiState.update { it.copy(statusText = "Phát hiện lệch gói tin (seq $seq != $expectedSeq) - Đang đồng bộ P2P...") }
+            _uiState.update { it.copy(statusText = "Phát hiện lệch thứ tự nước đi - Đang đồng bộ lại") }
             p2pManager.sendSyncRequest()
             return
         }
@@ -512,13 +685,13 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
             it.toString().equals(uci, ignoreCase = true)
         }
         if (matching == null) {
-            _uiState.update { it.copy(statusText = "Phát hiện lệch bàn cờ (Desync) - Đang đồng bộ P2P...") }
+            _uiState.update { it.copy(statusText = "Phát hiện lệch bàn cờ - Đang đồng bộ lại") }
             p2pManager.sendSyncRequest()
             return
         }
         pushMove(matching)
         if (expectedFen.isNotEmpty() && fenKey(board.fen) != fenKey(expectedFen)) {
-            _uiState.update { it.copy(statusText = "Phát hiện lệch FEN Checksum - Đang đồng bộ P2P...") }
+            _uiState.update { it.copy(statusText = "Phát hiện lệch trạng thái bàn cờ - Đang đồng bộ lại") }
             p2pManager.sendSyncRequest()
             return
         }
@@ -557,7 +730,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
                 fen = board.fen,
                 lastMove = moveStack.lastOrNull(),
                 moveRows = buildMoveRows(),
-                statusText = "Đã tự động đồng bộ bàn cờ P2P (seq ${moveStack.size})"
+                statusText = "Đã tự động đồng bộ bàn cờ ở nước thứ ${moveStack.size}"
             )
         }
         refreshBarsAndStatus()
@@ -576,7 +749,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun triggerAiMove() {
-        _uiState.update { it.copy(isAiThinking = true, statusText = "Máy đang suy nghĩ...") }
+        _uiState.update { it.copy(isAiThinking = true, statusText = "Máy đang suy nghĩ") }
         val currentFen = board.fen
         val level = aiLevel
         viewModelScope.launch {
@@ -646,26 +819,26 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshBarsAndStatus()
 
-        val names = getPlayerNames()
+        val names = getPlayerUsernames()
         val pgn = sanHistory.joinToString(" ")
         viewModelScope.launch {
             AuthApi.saveGame(
                 ServerConfig.DEFAULT_URL,
-                names[0], names[2], winner, termination, currentMode.name.lowercase(), pgn
+                names.first, names.second, winner, termination, currentMode.name.lowercase(), pgn
             )
             refreshProfile()
         }
     }
 
-    private fun getPlayerNames(): Array<String> {
+    private fun getPlayerUsernames(): Pair<String, String> {
         val myName = _uiState.value.userProfile?.username ?: "Bạn"
         return if (currentMode == GameMode.PVE) {
             val lvl = AiLevel.LABELS.firstOrNull { it.first == aiLevel }?.second ?: "Máy"
-            if (humanSide == Side.WHITE) arrayOf(myName, "", "Máy - $lvl", "")
-            else arrayOf("Máy - $lvl", "", myName, "")
+            if (humanSide == Side.WHITE) myName to "Máy - $lvl"
+            else "Máy - $lvl" to myName
         } else {
-            if (onlineMySide == Side.WHITE) arrayOf(myName, "", onlineOpponentName, "")
-            else arrayOf(onlineOpponentName, "", myName, "")
+            if (onlineMySide == Side.WHITE) myName to onlineOpponentName
+            else onlineOpponentName to myName
         }
     }
 
@@ -680,8 +853,8 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
             PieceType.BISHOP to 3, PieceType.KNIGHT to 3, PieceType.PAWN to 1
         )
         val syms = mapOf(
-            PieceType.QUEEN to "Q", PieceType.ROOK to "R",
-            PieceType.BISHOP to "B", PieceType.KNIGHT to "N", PieceType.PAWN to "P"
+            PieceType.QUEEN to "H", PieceType.ROOK to "X",
+            PieceType.BISHOP to "T", PieceType.KNIGHT to "M", PieceType.PAWN to "C"
         )
         var myScore = 0
         var oppScore = 0
@@ -703,40 +876,70 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
             if (lost > 0) parts.add((syms[pt] ?: "").repeat(lost))
         }
         val diff = myScore - oppScore
-        val diffStr = if (diff > 0) " (+$diff)" else ""
+        val diffStr = if (diff > 0) " Hơn $diff" else ""
         return parts.joinToString(" ") + diffStr
     }
 
     private fun refreshBarsAndStatus() {
         val st = _uiState.value
-        val myElo = st.userProfile?.elo ?: 1200
-        val oppElo = if (currentMode == GameMode.PVE) AiLevel.eloFor(aiLevel) else 1200
-        val names = getPlayerNames()
-        val wName = names[0]
-        val bName = names[2]
-        val isSelfBlack = (currentMode == GameMode.PVE && humanSide == Side.BLACK) ||
-            (isOnlineMode() && onlineMySide == Side.BLACK)
-        val wElo = if (isSelfBlack) oppElo else myElo
-        val bElo = if (isSelfBlack) myElo else oppElo
+        val meUser = st.userProfile
+        val meName = meUser?.displayName ?: "Bạn"
+        val meUname = meUser?.username ?: ""
+        val meElo = meUser?.elo ?: 1200
+        val meAvatar = meUser?.avatarB64 ?: ""
+
+        val oppUser = st.opponentProfile
+        val isPve = currentMode == GameMode.PVE
+        val lvlName = AiLevel.LABELS.firstOrNull { it.first == aiLevel }?.second ?: "Máy"
+
+        val oppName = if (isPve) "Máy - $lvlName" else (oppUser?.displayName ?: onlineOpponentName)
+        val oppUname = if (isPve) "" else (oppUser?.username ?: onlineOpponentName)
+        val oppElo = if (isPve) AiLevel.eloFor(aiLevel) else (oppUser?.elo ?: 1200)
+        val oppAvatar = if (isPve) "" else (oppUser?.avatarB64 ?: "")
+
+        val isSelfBlack = (isPve && humanSide == Side.BLACK) || (isOnlineMode() && onlineMySide == Side.BLACK)
 
         val wActive = !st.isGameOver && board.sideToMove == Side.WHITE
         val bActive = !st.isGameOver && board.sideToMove == Side.BLACK
         val wClk = if (timeLimitSec > 0) whiteSec else null
         val bClk = if (timeLimitSec > 0) blackSec else null
 
-        val wBar = PlayerBarState(wName, wElo, computeCapturedSummary(Side.WHITE), wClk, wActive)
-        val bBar = PlayerBarState(bName, bElo, computeCapturedSummary(Side.BLACK), bClk, bActive)
+        val myBar = PlayerBarState(
+            name = meName,
+            username = meUname,
+            elo = meElo,
+            avatarB64 = meAvatar,
+            isBot = false,
+            clickable = meUname.isNotBlank(),
+            capturedSummary = computeCapturedSummary(if (isSelfBlack) Side.BLACK else Side.WHITE),
+            secondsLeft = if (isSelfBlack) bClk else wClk,
+            isActive = if (isSelfBlack) bActive else wActive
+        )
+        val oppBar = PlayerBarState(
+            name = oppName,
+            username = oppUname,
+            elo = oppElo,
+            avatarB64 = oppAvatar,
+            isBot = isPve,
+            clickable = !isPve && oppUname.isNotBlank() && onlineGameActive,
+            capturedSummary = computeCapturedSummary(if (isSelfBlack) Side.WHITE else Side.BLACK),
+            secondsLeft = if (isSelfBlack) wClk else bClk,
+            isActive = if (isSelfBlack) wActive else bActive
+        )
+
+        val wBar = if (isSelfBlack) oppBar else myBar
+        val bBar = if (isSelfBlack) myBar else oppBar
 
         val turnStr = if (board.sideToMove == Side.WHITE) "Lượt: Trắng" else "Lượt: Đen"
         val statusStr = when {
             board.isMated -> {
                 val winner = if (board.sideToMove == Side.BLACK) "Trắng" else "Đen"
-                "Chiếu bí! $winner thắng."
+                "Chiếu bí - $winner thắng"
             }
             board.isStaleMate -> "Hòa cờ - Hết nước đi"
             board.isInsufficientMaterial -> "Hòa cờ - Thiếu quân"
             board.isDraw -> "Hòa cờ"
-            board.isKingAttacked -> "Chiếu tướng!"
+            board.isKingAttacked -> "Chiếu tướng"
             isOnlineMode() && onlineP2PReady && !st.isGameOver -> {
                 if (board.sideToMove == onlineMySide) "Lượt của bạn" else "Chờ đối thủ"
             }
@@ -768,6 +971,7 @@ class ChessViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         clockJob?.cancel()
+        toastJob?.cancel()
         p2pManager.disconnect()
     }
 }
