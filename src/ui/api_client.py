@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -122,12 +123,45 @@ def fetch_admin_overview(server_url: str) -> tuple[dict | None, str]:
     return _get_json(f"{base}/api/admin/overview")
 
 
-def fetch_flagged_games(server_url: str, limit: int = 50) -> tuple[list[dict], str]:
+def fetch_flagged_games(
+    server_url: str,
+    page: int = 1,
+    page_size: int = 50,
+    filter_mode: str = "all",
+    search: str = "",
+) -> tuple[dict | None, str]:
     base = server_url.strip().rstrip("/")
-    res, err = _get_json(f"{base}/api/admin/flagged-games?limit={limit}")
+    qs = urllib.parse.urlencode(
+        {"page": page, "page_size": page_size, "filter_mode": filter_mode, "search": search}
+    )
+    return _get_json(f"{base}/api/admin/flagged-games?{qs}")
+
+
+def fetch_game_detail(server_url: str, game_id: int) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    res, err = _get_json(f"{base}/api/admin/game/{game_id}")
     if res is None:
-        return [], err
-    return res.get("games", []), ""
+        return None, err
+    return res.get("game"), ""
+
+
+def fetch_players(
+    server_url: str,
+    page: int = 1,
+    page_size: int = 50,
+    search: str = "",
+    sort: str = "elo",
+) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    qs = urllib.parse.urlencode(
+        {"page": page, "page_size": page_size, "search": search, "sort": sort}
+    )
+    return _get_json(f"{base}/api/players?{qs}")
+
+
+def fetch_admin_stats(server_url: str) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    return _get_json(f"{base}/api/admin/stats")
 
 
 def ban_user_account(server_url: str, username: str, banned: bool = True) -> tuple[dict | None, str]:

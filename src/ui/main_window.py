@@ -39,6 +39,7 @@ from .notifications import (
     show_warning,
 )
 from .player_bar import PlayerBar
+from .players_view import PlayersView
 from .profile_view import ProfileView
 
 
@@ -134,6 +135,11 @@ class MainWindow(QMainWindow):
         btn_new_side.setStyleSheet(self._nav_style_inactive)
         btn_new_side.clicked.connect(self._show_game_menu)
         sb_lay.addWidget(btn_new_side)
+
+        self._btn_players = QPushButton("Người chơi")
+        self._btn_players.setCursor(Qt.PointingHandCursor)
+        self._btn_players.clicked.connect(self._open_players)
+        sb_lay.addWidget(self._btn_players)
 
         self._btn_profile = QPushButton("Hồ sơ và lịch sử")
         self._btn_profile.setCursor(Qt.PointingHandCursor)
@@ -243,6 +249,10 @@ class MainWindow(QMainWindow):
         self._admin_view.back_to_board.connect(lambda: self._switch_page(0))
         self._stack.addWidget(self._admin_view)
 
+        self._players_view = PlayersView()
+        self._players_view.back_to_board.connect(lambda: self._switch_page(0))
+        self._stack.addWidget(self._players_view)
+
         self.top_bar.profile_clicked.connect(lambda: self._open_player_profile(is_top=True))
         self.bottom_bar.profile_clicked.connect(lambda: self._open_player_profile(is_top=False))
 
@@ -337,6 +347,7 @@ class MainWindow(QMainWindow):
         self._btn_play.setStyleSheet(self._nav_style_active if idx == 0 else self._nav_style_inactive)
         self._btn_profile.setStyleSheet(self._nav_style_active if idx == 1 else self._nav_style_inactive)
         self._btn_admin.setStyleSheet(self._nav_style_active if idx == 2 else self._nav_style_inactive)
+        self._btn_players.setStyleSheet(self._nav_style_active if idx == 3 else self._nav_style_inactive)
 
     def _sync_auth_ui(self) -> None:
         is_logged = self._user_profile is not None
@@ -367,6 +378,10 @@ class MainWindow(QMainWindow):
             self._user_profile = user
             self._sync_auth_ui()
             self._refresh_bars_and_status()
+
+    def _open_players(self) -> None:
+        self._players_view.set_server(self._server_url)
+        self._switch_page(3)
 
     def _open_profile(self) -> None:
         if not self._user_profile:
@@ -578,19 +593,19 @@ class MainWindow(QMainWindow):
             return
         if target.get("is_me") and self._user_profile:
             prof = self._user_profile
-            fresh, _, _ = fetch_profile(self._server_url, prof["username"])
+            fresh, my_games, _ = fetch_profile(self._server_url, prof["username"])
             if fresh is not None:
                 self._user_profile = fresh
                 self._sync_auth_ui()
                 prof = fresh
-            PlayerProfileDialog(prof, self).exec()
+            PlayerProfileDialog(prof, self, games=my_games).exec()
             return
         opp_uname = target.get("username", "")
-        fresh, _, _ = fetch_profile(self._server_url, opp_uname)
+        fresh, opp_games, _ = fetch_profile(self._server_url, opp_uname)
         if fresh is not None:
             self._opponent_profile = fresh
             self._refresh_bars_and_status()
-            PlayerProfileDialog(fresh, self).exec()
+            PlayerProfileDialog(fresh, self, games=opp_games).exec()
         elif self._opponent_profile:
             PlayerProfileDialog(self._opponent_profile, self).exec()
         else:

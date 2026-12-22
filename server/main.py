@@ -119,6 +119,16 @@ async def api_user_games(username: str) -> dict:
     return {"games": db.get_user_games(username)}
 
 
+@fastapi_app.get("/api/players")
+async def api_list_players(
+    page: int = 1,
+    page_size: int = 50,
+    search: str = "",
+    sort: str = "elo",
+) -> dict:
+    return db.get_players_paginated(page=page, page_size=page_size, search=search, sort_by=sort)
+
+
 @fastapi_app.get("/api/admin/overview")
 async def api_admin_overview() -> dict:
     stats = db.get_admin_overview()
@@ -127,16 +137,44 @@ async def api_admin_overview() -> dict:
     return stats
 
 
+@fastapi_app.get("/api/admin/stats")
+async def api_admin_stats() -> dict:
+    data = db.get_general_stats()
+    data["overview"]["active_rooms"] = len(manager.rooms)
+    data["overview"]["waiting_players"] = len(manager.waiting_queue)
+    return data
+
+
 @fastapi_app.get("/api/admin/flagged-games")
-async def api_admin_flagged_games(limit: int = 50) -> dict:
-    return {"games": db.get_flagged_games(limit=limit)}
+async def api_admin_flagged_games(
+    page: int = 1,
+    page_size: int = 50,
+    limit: int | None = None,
+    filter_mode: str = "all",
+    search: str = "",
+) -> dict:
+    eff_size = limit if limit is not None else page_size
+    return db.get_flagged_games_paginated(
+        page=page,
+        page_size=eff_size,
+        filter_mode=filter_mode,
+        search=search,
+    )
+
+
+@fastapi_app.get("/api/admin/game/{game_id}")
+async def api_admin_game_detail(game_id: int) -> dict:
+    game = db.get_game_by_id(game_id)
+    if game is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ván đấu.")
+    return {"game": game}
 
 
 @fastapi_app.post("/api/admin/ban")
 async def api_admin_ban(req: BanRequest) -> dict:
     ok = db.set_user_banned(req.username, req.banned)
     if not ok:
-        raise HTTPException(status_code=404, detail="Không tìm thấy user hoặc không thể khóa Admin.")
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản hoặc không thể khóa quản trị viên.")
     return {"username": req.username, "banned": req.banned}
 
 
@@ -145,15 +183,50 @@ async def api_admin_scan_game(game_id: int) -> dict:
     game = db.get_game_by_id(game_id)
     if game is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy ván đấu.")
+
+    # Nếu ván đã có hồ sơ bằng chứng chi tiết xác thực, trả về kết quả đối chiếu đầy đủ
+    existing_ev = game.get("evidence") or {}
+    if existing_ev.get("reasons"):
+        return {
+            "game_id": game_id,
+            "is_cheat_flagged": bool(game["is_cheat_flagged"]),
+            "cheat_probability": float(game["cheat_probability"]),
+            "acpl": float(game["acpl"]),
+            "top1_match_rate": float(game["engine_match_rate"]),
+            "evidence": existing_ev,
+        }
+
     res = scan_game_for_cheats(pgn_text=game["pgn"], winner=game["winner"])
+    feats = res.get("features") or {}
+    reasons = []
+    if res["is_cheat_flagged"]:
+        reasons.append(f"Độ khớp nước đi tối ưu đạt {res['top1_match_rate']*100:.1f}%")
+        reasons.append(f"Sai số trung bình rất thấp ở mức {res['acpl']:.1f}")
+    else:
+        reasons.append("Chỉ số nước đi và sai số nằm trong ngưỡng người chơi thông thường")
+
+    evidence = {
+        "suspect_player": game["white_player"] if game["winner"] == "white" else game["black_player"],
+        "top1_match_rate": res["top1_match_rate"],
+        "top2_match_rate": feats.get("top2_match_rate", res["top1_match_rate"]),
+        "top3_match_rate": feats.get("top3_match_rate", res["top1_match_rate"]),
+        "acpl": res["acpl"],
+        "cpl_std": feats.get("cpl_std", 0.0),
+        "move_time_std": feats.get("move_time_std", 0.0),
+        "robotic_time_ratio": feats.get("robotic_time_ratio", 0.0),
+        "crisis_blunder_rate": feats.get("crisis_blunder_rate", 0.0),
+        "suspicious_moves": [],
+        "reasons": reasons,
+    }
     db.update_game_cheat_scan(
         game_id=game_id,
         is_flagged=res["is_cheat_flagged"],
         cheat_probability=res["cheat_probability"],
         acpl=res["acpl"],
         engine_match_rate=res["top1_match_rate"],
+        cheat_evidence=evidence,
     )
-    return {"game_id": game_id, **res}
+    return {"game_id": game_id, **res, "evidence": evidence}
 
 
 @fastapi_app.get("/api/admin/olap/openings")

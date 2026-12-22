@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from src.core.constants import DEFAULT_SERVER_URL
 from src.ui.api_client import fetch_profile, update_profile_account
 from src.ui.notifications import (
+    PlayerProfileDialog,
     build_avatar_pixmap,
     encode_image_to_avatar_b64,
     format_mode_vi,
@@ -38,6 +39,7 @@ class ProfileView(QWidget):
         self._username: str | None = None
         self._current_user: dict | None = None
         self._pending_avatar_b64: str | None = None
+        self._games_cache: list[dict] = []
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -171,10 +173,23 @@ class ProfileView(QWidget):
         pc_lay.addLayout(stats_col)
         root.addWidget(profile_card)
 
+        hist_row = QHBoxLayout()
         hist_lbl = QLabel("Lịch sử ván đấu")
         hist_lbl.setFont(QFont("Arial", 12, QFont.Bold))
         hist_lbl.setStyleSheet("color: #ffffff;")
-        root.addWidget(hist_lbl)
+        hist_row.addWidget(hist_lbl)
+        hist_row.addStretch()
+
+        btn_view_opp = QPushButton("Xem hồ sơ đối thủ")
+        btn_view_opp.setCursor(Qt.PointingHandCursor)
+        btn_view_opp.setStyleSheet(
+            "QPushButton { background-color: #3c3a37; color: #ffffff; border: none; "
+            "border-radius: 5px; padding: 6px 12px; font-size: 12px; font-weight: bold; }"
+            "QPushButton:hover { background-color: #4d4a46; }"
+        )
+        btn_view_opp.clicked.connect(self._open_opponent_profile)
+        hist_row.addWidget(btn_view_opp)
+        root.addLayout(hist_row)
 
         self._table = QTableWidget(0, 6)
         self._table.setHorizontalHeaderLabels(
@@ -184,6 +199,8 @@ class ProfileView(QWidget):
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self._table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectRows)
+        self._table.setSelectionMode(QTableWidget.SingleSelection)
+        self._table.cellDoubleClicked.connect(lambda _r, _c: self._open_opponent_profile())
         self._table.setStyleSheet("""
             QTableWidget {
                 background-color: #262421;
@@ -272,9 +289,11 @@ class ProfileView(QWidget):
 
         self._current_user = user
         self._pending_avatar_b64 = None
+        self._games_cache = srv_games
         self._apply_user_card(user)
         self.profile_updated.emit(user)
 
+        self._table.setUpdatesEnabled(False)
         self._table.setRowCount(0)
         for g in srv_games:
             row = self._table.rowCount()
@@ -293,3 +312,21 @@ class ProfileView(QWidget):
                 item = QTableWidgetItem(v)
                 item.setTextAlignment(Qt.AlignCenter)
                 self._table.setItem(row, col, item)
+        self._table.setUpdatesEnabled(True)
+
+    def _open_opponent_profile(self) -> None:
+        row = self._table.currentRow()
+        if row < 0 or row >= len(self._games_cache):
+            show_toast(self, "Vui lòng chọn một ván đấu để xem hồ sơ đối thủ", "warning")
+            return
+        g = self._games_cache[row]
+        w_name = g.get("white_player", "")
+        b_name = g.get("black_player", "")
+        target = b_name if w_name == self._username else w_name
+        if not target:
+            return
+        user, games, err = fetch_profile(self._server_url, target)
+        if user is None:
+            show_warning(self, "Không tải được hồ sơ", err or "Không tìm thấy thông tin đối thủ.")
+            return
+        PlayerProfileDialog(user, self, games=games).exec()

@@ -6,11 +6,14 @@ from __future__ import annotations
 
 from contextlib import closing
 import hashlib
+import json
 import os
 import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+
+from server.seed_data import seed_realistic_dataset
 
 DB_PATH = Path(os.environ.get("CHESS_DB_PATH", Path(__file__).parent / "chess_app.db"))
 
@@ -59,8 +62,13 @@ def init_db() -> None:
                 cheat_probability REAL NOT NULL DEFAULT 0.0,
                 acpl REAL NOT NULL DEFAULT 0.0,
                 engine_match_rate REAL NOT NULL DEFAULT 0.0,
+                cheat_evidence TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_users_elo ON users(elo DESC);
+            CREATE INDEX IF NOT EXISTS idx_games_flag_prob ON games(is_cheat_flagged DESC, cheat_probability DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_games_white ON games(white_player);
+            CREATE INDEX IF NOT EXISTS idx_games_black ON games(black_player);
             """
         )
         _ensure_column(conn, "users", "role", "TEXT NOT NULL DEFAULT 'player'")
@@ -72,6 +80,7 @@ def init_db() -> None:
         _ensure_column(conn, "games", "cheat_probability", "REAL NOT NULL DEFAULT 0.0")
         _ensure_column(conn, "games", "acpl", "REAL NOT NULL DEFAULT 0.0")
         _ensure_column(conn, "games", "engine_match_rate", "REAL NOT NULL DEFAULT 0.0")
+        _ensure_column(conn, "games", "cheat_evidence", "TEXT NOT NULL DEFAULT ''")
 
         # Seed 3 tài khoản mặc định: 1 admin và 2 người chơi thường
         seed_accounts = [
@@ -94,6 +103,8 @@ def init_db() -> None:
                     """,
                     (uname, pw_hash, salt, elo, role, disp, now),
                 )
+
+        seed_realistic_dataset(conn, num_players=400, num_games=3000, cheat_ratio=0.05)
 
 
 def _hash_password(password: str, salt: str) -> str:
@@ -272,37 +283,234 @@ def update_game_cheat_scan(
     cheat_probability: float,
     acpl: float,
     engine_match_rate: float,
+    cheat_evidence: dict | None = None,
 ) -> None:
     with closing(_get_conn()) as conn, conn:
-        conn.execute(
-            """
-            UPDATE games
-            SET is_cheat_flagged = ?, cheat_probability = ?, acpl = ?, engine_match_rate = ?
-            WHERE id = ?
-            """,
-            (1 if is_flagged else 0, cheat_probability, acpl, engine_match_rate, game_id),
-        )
+        if cheat_evidence is not None:
+            conn.execute(
+                """
+                UPDATE games
+                SET is_cheat_flagged = ?, cheat_probability = ?, acpl = ?,
+                    engine_match_rate = ?, cheat_evidence = ?
+                WHERE id = ?
+                """,
+                (
+                    1 if is_flagged else 0,
+                    cheat_probability,
+                    acpl,
+                    engine_match_rate,
+                    json.dumps(cheat_evidence, ensure_ascii=False),
+                    game_id,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE games
+                SET is_cheat_flagged = ?, cheat_probability = ?, acpl = ?, engine_match_rate = ?
+                WHERE id = ?
+                """,
+                (1 if is_flagged else 0, cheat_probability, acpl, engine_match_rate, game_id),
+            )
+
+
+def _parse_evidence(raw: str) -> dict:
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
 def get_game_by_id(game_id: int) -> dict | None:
     with closing(_get_conn()) as conn:
         row = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    d = dict(row)
+    d["evidence"] = _parse_evidence(d.get("cheat_evidence", ""))
+    return d
 
 
-def get_flagged_games(limit: int = 50) -> list[dict]:
+def get_flagged_games_paginated(
+    page: int = 1,
+    page_size: int = 50,
+    filter_mode: str = "all",
+    search: str = "",
+) -> dict:
+    page = max(1, int(page))
+    page_size = min(100, max(10, int(page_size)))
+    where_parts: list[str] = []
+    params: list = []
+
+    if filter_mode == "flagged":
+        where_parts.append("is_cheat_flagged = 1")
+    elif filter_mode == "clean":
+        where_parts.append("is_cheat_flagged = 0")
+
+    q = search.strip()
+    if q:
+        if q.isdigit():
+            where_parts.append("(id = ? OR white_player LIKE ? OR black_player LIKE ?)")
+            like = f"%{q}%"
+            params.extend([int(q), like, like])
+        else:
+            where_parts.append("(white_player LIKE ? OR black_player LIKE ?)")
+            like = f"%{q}%"
+            params.extend([like, like])
+
+    where_sql = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
+    offset = (page - 1) * page_size
+
     with closing(_get_conn()) as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM games {where_sql}", params).fetchone()[0]
         rows = conn.execute(
-            """
+            f"""
             SELECT id, white_player, black_player, winner, termination, mode,
                    is_cheat_flagged, cheat_probability, acpl, engine_match_rate, created_at
             FROM games
+            {where_sql}
             ORDER BY is_cheat_flagged DESC, cheat_probability DESC, id DESC
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
-            (limit,),
+            [*params, page_size, offset],
         ).fetchall()
-    return [dict(r) for r in rows]
+
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return {
+        "games": [dict(r) for r in rows],
+        "total": total,
+        "page": min(page, total_pages),
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
+def get_flagged_games(limit: int = 50) -> list[dict]:
+    return get_flagged_games_paginated(page=1, page_size=limit)["games"]
+
+
+def get_players_paginated(
+    page: int = 1,
+    page_size: int = 50,
+    search: str = "",
+    sort_by: str = "elo",
+) -> dict:
+    page = max(1, int(page))
+    page_size = min(100, max(10, int(page_size)))
+    where_sql = ""
+    params: list = []
+    q = search.strip()
+    if q:
+        where_sql = "WHERE username LIKE ? OR display_name LIKE ?"
+        like = f"%{q}%"
+        params.extend([like, like])
+
+    order_map = {
+        "elo": "elo DESC, wins DESC, username ASC",
+        "wins": "wins DESC, elo DESC, username ASC",
+        "games": "(wins + losses + draws) DESC, elo DESC, username ASC",
+    }
+    order_sql = order_map.get(sort_by, order_map["elo"])
+    offset = (page - 1) * page_size
+
+    with closing(_get_conn()) as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM users {where_sql}", params).fetchone()[0]
+        rows = conn.execute(
+            f"""
+            SELECT username, display_name, avatar_b64, bio, elo, wins, losses, draws, role, is_banned
+            FROM users
+            {where_sql}
+            ORDER BY {order_sql}
+            LIMIT ? OFFSET ?
+            """,
+            [*params, page_size, offset],
+        ).fetchall()
+
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["display_name"] = d.get("display_name") or d["username"]
+        d["avatar_b64"] = d.get("avatar_b64") or ""
+        items.append(d)
+
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return {
+        "players": items,
+        "total": total,
+        "page": min(page, total_pages),
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
+def get_general_stats() -> dict:
+    with closing(_get_conn()) as conn:
+        ov = get_admin_overview()
+        elo_rows = conn.execute(
+            """
+            SELECT
+                SUM(CASE WHEN elo < 1000 THEN 1 ELSE 0 END) AS b1,
+                SUM(CASE WHEN elo >= 1000 AND elo < 1400 THEN 1 ELSE 0 END) AS b2,
+                SUM(CASE WHEN elo >= 1400 AND elo < 1800 THEN 1 ELSE 0 END) AS b3,
+                SUM(CASE WHEN elo >= 1800 AND elo < 2100 THEN 1 ELSE 0 END) AS b4,
+                SUM(CASE WHEN elo >= 2100 THEN 1 ELSE 0 END) AS b5
+            FROM users
+            """
+        ).fetchone()
+        res_rows = conn.execute(
+            """
+            SELECT winner, COUNT(*) AS cnt
+            FROM games
+            GROUP BY winner
+            """
+        ).fetchall()
+        term_rows = conn.execute(
+            """
+            SELECT termination, COUNT(*) AS cnt
+            FROM games
+            GROUP BY termination
+            ORDER BY cnt DESC
+            LIMIT 8
+            """
+        ).fetchall()
+        top_rows = conn.execute(
+            """
+            SELECT username, display_name, elo, wins, draws, losses, avatar_b64
+            FROM users
+            WHERE is_banned = 0
+            ORDER BY elo DESC, wins DESC
+            LIMIT 15
+            """
+        ).fetchall()
+
+    elo_dist = [
+        {"label": "Dưới 1000", "count": int(elo_rows["b1"] or 0)},
+        {"label": "1000 đến 1399", "count": int(elo_rows["b2"] or 0)},
+        {"label": "1400 đến 1799", "count": int(elo_rows["b3"] or 0)},
+        {"label": "1800 đến 2099", "count": int(elo_rows["b4"] or 0)},
+        {"label": "Từ 2100 trở lên", "count": int(elo_rows["b5"] or 0)},
+    ]
+    res_map = {"white": 0, "black": 0, "draw": 0}
+    for r in res_rows:
+        if r["winner"] in res_map:
+            res_map[r["winner"]] = int(r["cnt"])
+
+    top_players = []
+    for r in top_rows:
+        d = dict(r)
+        d["display_name"] = d.get("display_name") or d["username"]
+        top_players.append(d)
+
+    return {
+        "overview": ov,
+        "elo_distribution": elo_dist,
+        "result_breakdown": res_map,
+        "termination_breakdown": [{"termination": r["termination"], "count": int(r["cnt"])} for r in term_rows],
+        "top_players": top_players,
+    }
 
 
 def get_admin_overview() -> dict:

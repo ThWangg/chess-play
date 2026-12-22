@@ -8,8 +8,11 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -75,15 +78,17 @@ def build_avatar_pixmap(avatar_b64: str, fallback_name: str, size: int = 36) -> 
         y = (scaled.height() - size) // 2
         painter.drawPixmap(0, 0, scaled, x, y, size, size)
     else:
-        palette = ["#81b64c", "#2980b9", "#d35400", "#16a085", "#8e44ad", "#c0392b"]
-        clean = (fallback_name or "N").strip()
-        color_hex = palette[sum(ord(c) for c in clean) % len(palette)]
-        painter.fillRect(0, 0, size, size, QColor(color_hex))
-        painter.setPen(QColor("#ffffff"))
-        font = QFont("Arial", max(10, int(size * 0.42)), QFont.Bold)
-        painter.setFont(font)
-        initial = clean[0].upper() if clean else "N"
-        painter.drawText(out.rect(), Qt.AlignCenter, initial)
+        s = float(size)
+        painter.fillRect(0, 0, size, size, QColor("#4e4c49"))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#cfcdc9"))
+
+        head_r = s * 0.19
+        painter.drawEllipse(QRectF(s * 0.50 - head_r, s * 0.18, head_r * 2.0, head_r * 2.0))
+
+        body_rx = s * 0.34
+        body_ry = s * 0.27
+        painter.drawEllipse(QRectF(s * 0.50 - body_rx, s * 0.62, body_rx * 2.0, body_ry * 2.0))
 
     painter.end()
     return out
@@ -324,11 +329,16 @@ def show_game_over_dialog(
 
 
 class PlayerProfileDialog(QDialog):
-    def __init__(self, profile: dict, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        profile: dict,
+        parent: QWidget | None = None,
+        games: list[dict] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Hồ sơ người chơi")
         self.setModal(True)
-        self.setFixedWidth(360)
+        self.setFixedWidth(480 if games else 380)
         self.setStyleSheet("""
             QDialog { background-color: #262421; color: #e6e6e6; }
             QLabel { color: #e6e6e6; background: transparent; }
@@ -351,17 +361,22 @@ class PlayerProfileDialog(QDialog):
         uname = profile.get("username") or ""
         avatar_b64 = profile.get("avatar_b64") or ""
         elo = profile.get("elo", 1200)
-        wins = profile.get("wins", 0)
-        draws = profile.get("draws", 0)
-        losses = profile.get("losses", 0)
+        wins = int(profile.get("wins", 0))
+        draws = int(profile.get("draws", 0))
+        losses = int(profile.get("losses", 0))
+        total = wins + draws + losses
+        win_rate = f"{(wins / total * 100.0):.1f}%" if total > 0 else "0%"
         bio = (profile.get("bio") or "").strip()
+        is_banned = bool(profile.get("is_banned", 0))
 
         header = QHBoxLayout()
         header.setSpacing(14)
 
         av_lbl = QLabel()
-        av_lbl.setFixedSize(68, 68)
-        av_lbl.setPixmap(build_avatar_pixmap(avatar_b64, disp_name, 68))
+        av_lbl.setFixedSize(72, 72)
+        av_lbl.setAlignment(Qt.AlignCenter)
+        av_lbl.setStyleSheet("padding: 0px; margin: 0px; border: none; background: transparent;")
+        av_lbl.setPixmap(build_avatar_pixmap(avatar_b64, disp_name, 72))
         header.addWidget(av_lbl)
 
         info_col = QVBoxLayout()
@@ -371,43 +386,62 @@ class PlayerProfileDialog(QDialog):
         name_lbl.setStyleSheet("color: #ffffff;")
         info_col.addWidget(name_lbl)
 
-        if uname and uname != disp_name:
+        if uname:
             user_lbl = QLabel(f"Tài khoản: {uname}")
             user_lbl.setFont(QFont("Arial", 10))
             user_lbl.setStyleSheet("color: #bababa;")
             info_col.addWidget(user_lbl)
 
+        badge_row = QHBoxLayout()
+        badge_row.setSpacing(6)
         elo_lbl = QLabel(f"Elo {elo}")
-        elo_lbl.setFont(QFont("Arial", 11, QFont.Bold))
+        elo_lbl.setFont(QFont("Arial", 10, QFont.Bold))
         elo_lbl.setStyleSheet(
             "color: #81b64c; background-color: #1e1d1a; border: 1px solid #3c3a37; "
             "border-radius: 5px; padding: 3px 10px;"
         )
-        elo_lbl.setFixedWidth(96)
-        elo_lbl.setAlignment(Qt.AlignCenter)
-        info_col.addWidget(elo_lbl)
+        badge_row.addWidget(elo_lbl)
+
+        if is_banned:
+            ban_lbl = QLabel("Đã khóa")
+            ban_lbl.setFont(QFont("Arial", 10, QFont.Bold))
+            ban_lbl.setStyleSheet(
+                "color: #f1948a; background-color: #59201c; border-radius: 5px; padding: 3px 10px;"
+            )
+            badge_row.addWidget(ban_lbl)
+        elif profile.get("role") == "admin":
+            adm_lbl = QLabel("Quản trị")
+            adm_lbl.setFont(QFont("Arial", 10, QFont.Bold))
+            adm_lbl.setStyleSheet(
+                "color: #a9dfbf; background-color: #2d4a22; border-radius: 5px; padding: 3px 10px;"
+            )
+            badge_row.addWidget(adm_lbl)
+
+        badge_row.addStretch()
+        info_col.addLayout(badge_row)
         header.addLayout(info_col, stretch=1)
         lay.addLayout(header)
 
         stats_row = QHBoxLayout()
         stats_row.setSpacing(8)
         for label_txt, val, val_color in (
-            ("Thắng", wins, "#81b64c"),
-            ("Hòa", draws, "#bababa"),
-            ("Thua", losses, "#e74c3c"),
+            ("Thắng", str(wins), "#81b64c"),
+            ("Hòa", str(draws), "#bababa"),
+            ("Thua", str(losses), "#e74c3c"),
+            ("Tỷ lệ thắng", win_rate, "#ffffff"),
         ):
             card = QFrame()
-            card.setStyleSheet("background-color: #1e1d1a; border-radius: 6px; padding: 8px;")
+            card.setStyleSheet("background-color: #1e1d1a; border-radius: 6px;")
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(6, 6, 6, 6)
+            cl.setContentsMargins(6, 8, 6, 8)
             cl.setSpacing(2)
-            v_lbl = QLabel(str(val))
+            v_lbl = QLabel(val)
             v_lbl.setAlignment(Qt.AlignCenter)
-            v_lbl.setFont(QFont("Arial", 14, QFont.Bold))
+            v_lbl.setFont(QFont("Arial", 13, QFont.Bold))
             v_lbl.setStyleSheet(f"color: {val_color};")
             t_lbl = QLabel(label_txt)
             t_lbl.setAlignment(Qt.AlignCenter)
-            t_lbl.setFont(QFont("Arial", 10))
+            t_lbl.setFont(QFont("Arial", 9))
             t_lbl.setStyleSheet("color: #9e9b97;")
             cl.addWidget(v_lbl)
             cl.addWidget(t_lbl)
@@ -422,6 +456,52 @@ class PlayerProfileDialog(QDialog):
                 "background-color: #1e1d1a; color: #d6d4d1; border-radius: 6px; padding: 10px;"
             )
             lay.addWidget(bio_box)
+
+        if games:
+            recent_lbl = QLabel("Các ván đấu gần đây")
+            recent_lbl.setFont(QFont("Arial", 11, QFont.Bold))
+            recent_lbl.setStyleSheet("color: #ffffff;")
+            lay.addWidget(recent_lbl)
+
+            tbl = QTableWidget(0, 4)
+            tbl.setHorizontalHeaderLabels(["Trắng", "Đen", "Kết quả", "Lý do"])
+            tbl.verticalHeader().setVisible(False)
+            tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            tbl.setEditTriggers(QTableWidget.NoEditTriggers)
+            tbl.setSelectionMode(QTableWidget.NoSelection)
+            tbl.setFixedHeight(min(220, 34 + min(len(games), 8) * 28))
+            tbl.setStyleSheet("""
+                QTableWidget {
+                    background-color: #1e1d1a;
+                    color: #e6e6e6;
+                    gridline-color: #302e2b;
+                    border: none;
+                    border-radius: 6px;
+                    font-size: 11px;
+                }
+                QHeaderView::section {
+                    background-color: #21201d;
+                    color: #bababa;
+                    border: none;
+                    padding: 5px;
+                    font-weight: bold;
+                }
+            """)
+            for g in games[:8]:
+                r = tbl.rowCount()
+                tbl.insertRow(r)
+                w = g.get("winner", "draw")
+                res_txt = "Trắng thắng" if w == "white" else ("Đen thắng" if w == "black" else "Hòa")
+                for col, txt in enumerate((
+                    g.get("white_player", ""),
+                    g.get("black_player", ""),
+                    res_txt,
+                    format_termination_vi(g.get("termination", "")),
+                )):
+                    it = QTableWidgetItem(txt)
+                    it.setTextAlignment(Qt.AlignCenter)
+                    tbl.setItem(r, col, it)
+            lay.addWidget(tbl)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
