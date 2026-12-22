@@ -21,16 +21,15 @@ from PySide6.QtWidgets import (
 
 from src.ui.api_client import (
     ban_user_account,
-    fetch_admin_overview,
-    fetch_admin_stats,
-    fetch_flagged_games,
+    fetch_admin_dashboard,
     fetch_game_detail,
     fetch_profile,
     scan_game_on_server,
 )
 from src.ui.notifications import (
+    AsyncTaskThread,
+    GameDetailDialog,
     PlayerProfileDialog,
-    format_termination_vi,
     show_confirm,
     show_toast,
     show_warning,
@@ -58,6 +57,9 @@ class AdminView(QWidget):
         self._page_size = 50
         self._total_pages = 1
         self._total_games = 0
+        self._req_seq = 0
+        self._detail_seq = 0
+        self._active_threads: list[AsyncTaskThread] = []
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -73,15 +75,16 @@ class AdminView(QWidget):
         top.addWidget(title)
         top.addStretch()
 
-        btn_refresh = QPushButton("Làm mới")
-        btn_refresh.setCursor(Qt.PointingHandCursor)
-        btn_refresh.setStyleSheet(
+        self._btn_refresh = QPushButton("Làm mới")
+        self._btn_refresh.setCursor(Qt.PointingHandCursor)
+        self._btn_refresh.setStyleSheet(
             "QPushButton { background-color: #3c3a37; color: #ffffff; border: none; "
             "border-radius: 6px; padding: 7px 14px; font-weight: bold; }"
             "QPushButton:hover { background-color: #4d4a46; }"
+            "QPushButton:disabled { background-color: #242220; color: #888888; }"
         )
-        btn_refresh.clicked.connect(self.refresh_all)
-        top.addWidget(btn_refresh)
+        self._btn_refresh.clicked.connect(self.refresh_all)
+        top.addWidget(self._btn_refresh)
 
         btn_back = QPushButton("Quay lại bàn cờ")
         btn_back.setCursor(Qt.PointingHandCursor)
@@ -174,18 +177,28 @@ class AdminView(QWidget):
         self._game_search.returnPressed.connect(self._on_filter_changed)
         ctrl_row.addWidget(self._game_search, stretch=1)
 
+        combo_style = (
+            "QComboBox { background-color: #262421; color: #ffffff; border: 1px solid #4a4743; "
+            "border-radius: 6px; padding: 6px 10px; font-size: 12px; }"
+            "QComboBox QAbstractItemView { background-color: #262421; color: #ffffff; "
+            "selection-background-color: #81b64c; }"
+        )
+
         self._filter_combo = QComboBox()
         self._filter_combo.addItem("Tất cả ván đấu", userData="all")
         self._filter_combo.addItem("Chỉ ván nghi vấn", userData="flagged")
         self._filter_combo.addItem("Ván hợp lệ", userData="clean")
-        self._filter_combo.setStyleSheet(
-            "QComboBox { background-color: #262421; color: #ffffff; border: 1px solid #4a4743; "
-            "border-radius: 6px; padding: 6px 10px; font-size: 12px; min-width: 145px; }"
-            "QComboBox QAbstractItemView { background-color: #262421; color: #ffffff; "
-            "selection-background-color: #81b64c; }"
-        )
+        self._filter_combo.setStyleSheet(combo_style)
         self._filter_combo.currentIndexChanged.connect(self._on_filter_changed)
         ctrl_row.addWidget(self._filter_combo)
+
+        self._sort_combo = QComboBox()
+        self._sort_combo.addItem("Mới nhất trước", userData="newest")
+        self._sort_combo.addItem("Mã trận tăng dần", userData="id_asc")
+        self._sort_combo.addItem("Nghi vấn cao nhất", userData="risk")
+        self._sort_combo.setStyleSheet(combo_style)
+        self._sort_combo.currentIndexChanged.connect(self._on_filter_changed)
+        ctrl_row.addWidget(self._sort_combo)
 
         btn_find = QPushButton("Lọc")
         btn_find.setCursor(Qt.PointingHandCursor)
@@ -197,6 +210,16 @@ class AdminView(QWidget):
         btn_find.clicked.connect(self._on_filter_changed)
         ctrl_row.addWidget(btn_find)
 
+        btn_detail = QPushButton("Chi tiết ván đấu")
+        btn_detail.setCursor(Qt.PointingHandCursor)
+        btn_detail.setStyleSheet(
+            "QPushButton { background-color: #2980b9; color: #ffffff; border: none; "
+            "border-radius: 6px; padding: 6px 12px; font-weight: bold; }"
+            "QPushButton:hover { background-color: #3498db; }"
+        )
+        btn_detail.clicked.connect(self._open_selected_game_detail)
+        ctrl_row.addWidget(btn_detail)
+
         btn_rescan = QPushButton("Quét chống gian lận")
         btn_rescan.setCursor(Qt.PointingHandCursor)
         btn_rescan.setStyleSheet(
@@ -206,26 +229,6 @@ class AdminView(QWidget):
         )
         btn_rescan.clicked.connect(self._rescan_selected)
         ctrl_row.addWidget(btn_rescan)
-
-        btn_view_prof = QPushButton("Hồ sơ người thắng")
-        btn_view_prof.setCursor(Qt.PointingHandCursor)
-        btn_view_prof.setStyleSheet(
-            "QPushButton { background-color: #2980b9; color: #ffffff; border: none; "
-            "border-radius: 6px; padding: 6px 12px; font-weight: bold; }"
-            "QPushButton:hover { background-color: #3498db; }"
-        )
-        btn_view_prof.clicked.connect(self._view_winner_profile)
-        ctrl_row.addWidget(btn_view_prof)
-
-        btn_ban = QPushButton("Khóa người thắng")
-        btn_ban.setCursor(Qt.PointingHandCursor)
-        btn_ban.setStyleSheet(
-            "QPushButton { background-color: #922b21; color: #ffffff; border: none; "
-            "border-radius: 6px; padding: 6px 12px; font-weight: bold; }"
-            "QPushButton:hover { background-color: #c0392b; }"
-        )
-        btn_ban.clicked.connect(self._ban_selected)
-        ctrl_row.addWidget(btn_ban)
         lay.addLayout(ctrl_row)
 
         self._cheat_table = QTableWidget(0, 7)
@@ -234,6 +237,7 @@ class AdminView(QWidget):
         )
         self._style_table(self._cheat_table)
         self._cheat_table.itemSelectionChanged.connect(self._on_game_selected)
+        self._cheat_table.cellDoubleClicked.connect(lambda _r, _c: self._open_selected_game_detail())
         lay.addWidget(self._cheat_table, stretch=1)
 
         pager = QHBoxLayout()
@@ -330,7 +334,7 @@ class AdminView(QWidget):
 
         ev_scroll = QScrollArea()
         ev_scroll.setWidgetResizable(True)
-        ev_scroll.setMaximumHeight(92)
+        ev_scroll.setMaximumHeight(88)
         ev_scroll.setStyleSheet(
             "QScrollArea { background-color: #1e1d1a; border: none; border-radius: 6px; }"
         )
@@ -350,18 +354,18 @@ class AdminView(QWidget):
         page = QWidget()
         lay = QHBoxLayout(page)
         lay.setContentsMargins(0, 4, 0, 0)
-        lay.setSpacing(12)
+        lay.setSpacing(14)
 
         left_col = QVBoxLayout()
-        left_col.setSpacing(10)
+        left_col.setSpacing(12)
 
         elo_card = QFrame()
         elo_card.setStyleSheet(
             "QFrame { background-color: #262421; border: 1px solid #3c3a37; border-radius: 8px; }"
         )
         ec_lay = QVBoxLayout(elo_card)
-        ec_lay.setContentsMargins(14, 12, 14, 12)
-        ec_lay.setSpacing(8)
+        ec_lay.setContentsMargins(16, 14, 16, 14)
+        ec_lay.setSpacing(10)
         ec_title = QLabel("Phân bố mức Elo người chơi")
         ec_title.setFont(QFont("Arial", 12, QFont.Bold))
         ec_title.setStyleSheet("color: #ffffff; border: none; background: transparent;")
@@ -377,14 +381,14 @@ class AdminView(QWidget):
             bar = QProgressBar()
             bar.setRange(0, 100)
             bar.setValue(0)
-            bar.setFixedHeight(10)
+            bar.setFixedHeight(12)
             bar.setTextVisible(False)
             bar.setStyleSheet(
-                "QProgressBar { background-color: #1e1d1a; border: none; border-radius: 5px; }"
-                "QProgressBar::chunk { background-color: #81b64c; border-radius: 5px; }"
+                "QProgressBar { background-color: #1e1d1a; border: none; border-radius: 6px; }"
+                "QProgressBar::chunk { background-color: #81b64c; border-radius: 6px; }"
             )
             val_lbl = QLabel("0")
-            val_lbl.setFixedWidth(74)
+            val_lbl.setFixedWidth(78)
             val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             val_lbl.setStyleSheet("color: #ffffff; border: none; background: transparent; font-size: 11px; font-weight: bold;")
             row.addWidget(l_txt)
@@ -399,8 +403,8 @@ class AdminView(QWidget):
             "QFrame { background-color: #262421; border: 1px solid #3c3a37; border-radius: 8px; }"
         )
         rc_lay = QVBoxLayout(res_card)
-        rc_lay.setContentsMargins(14, 12, 14, 12)
-        rc_lay.setSpacing(8)
+        rc_lay.setContentsMargins(16, 14, 16, 14)
+        rc_lay.setSpacing(10)
         rc_title = QLabel("Kết quả ván đấu và tỷ lệ gian lận")
         rc_title.setFont(QFont("Arial", 12, QFont.Bold))
         rc_title.setStyleSheet("color: #ffffff; border: none; background: transparent;")
@@ -418,14 +422,15 @@ class AdminView(QWidget):
             t = QFrame()
             t.setStyleSheet("background-color: #1e1d1a; border: none; border-radius: 6px;")
             tl = QVBoxLayout(t)
-            tl.setContentsMargins(6, 8, 6, 8)
+            tl.setContentsMargins(8, 12, 8, 12)
+            tl.setSpacing(4)
             v = QLabel("0")
             v.setAlignment(Qt.AlignCenter)
-            v.setFont(QFont("Arial", 13, QFont.Bold))
+            v.setFont(QFont("Arial", 15, QFont.Bold))
             v.setStyleSheet(f"color: {color}; border: none; background: transparent;")
             c = QLabel(caption)
             c.setAlignment(Qt.AlignCenter)
-            c.setFont(QFont("Arial", 9))
+            c.setFont(QFont("Arial", 10))
             c.setStyleSheet("color: #9e9b97; border: none; background: transparent;")
             tl.addWidget(v)
             tl.addWidget(c)
@@ -433,16 +438,7 @@ class AdminView(QWidget):
             self._res_tiles[key] = v
         rc_lay.addLayout(res_grid)
         left_col.addWidget(res_card)
-
-        term_lbl = QLabel("Lý do kết thúc phổ biến")
-        term_lbl.setFont(QFont("Arial", 11, QFont.Bold))
-        term_lbl.setStyleSheet("color: #ffffff;")
-        left_col.addWidget(term_lbl)
-
-        self._term_table = QTableWidget(0, 2)
-        self._term_table.setHorizontalHeaderLabels(["Lý do kết thúc", "Số ván"])
-        self._style_table(self._term_table)
-        left_col.addWidget(self._term_table, stretch=1)
+        left_col.addStretch()
 
         lay.addLayout(left_col, stretch=1)
 
@@ -453,8 +449,8 @@ class AdminView(QWidget):
         top_lbl.setStyleSheet("color: #ffffff;")
         right_col.addWidget(top_lbl)
 
-        self._top_table = QTableWidget(0, 5)
-        self._top_table.setHorizontalHeaderLabels(["Hạng", "Người chơi", "Elo", "Thắng", "Thua"])
+        self._top_table = QTableWidget(0, 6)
+        self._top_table.setHorizontalHeaderLabels(["Hạng", "Người chơi", "Elo", "Thắng", "Hòa", "Thua"])
         self._style_table(self._top_table)
         self._top_table.cellDoubleClicked.connect(self._open_top_player_profile)
         right_col.addWidget(self._top_table, stretch=1)
@@ -462,12 +458,23 @@ class AdminView(QWidget):
         lay.addLayout(right_col, stretch=1)
         return page
 
+    def _run_async(self, fn, callback, *args, **kwargs) -> None:
+        t = AsyncTaskThread(fn, *args, parent=self, **kwargs)
+
+        def _done(res) -> None:
+            if t in self._active_threads:
+                self._active_threads.remove(t)
+            t.deleteLater()
+            callback(res)
+
+        t.completed.connect(_done)
+        self._active_threads.append(t)
+        t.start()
+
     def _switch_subtab(self, idx: int) -> None:
         self._sub_stack.setCurrentIndex(idx)
         self._btn_tab_cheat.setStyleSheet(_SUBTAB_ACTIVE if idx == 0 else _SUBTAB_INACTIVE)
         self._btn_tab_stats.setStyleSheet(_SUBTAB_ACTIVE if idx == 1 else _SUBTAB_INACTIVE)
-        if idx == 1 and self._server_url:
-            self._load_general_stats()
 
     def _set_prob_bar_color(self, color: str) -> None:
         self._prob_bar.setStyleSheet(
@@ -510,34 +517,58 @@ class AdminView(QWidget):
         self.refresh_all()
 
     def refresh_all(self) -> None:
-        self._load_overview()
-        self._load_games_page()
-        if self._sub_stack.currentIndex() == 1:
-            self._load_general_stats()
+        if not self._server_url:
+            return
+        self._req_seq += 1
+        seq = self._req_seq
+        fmode = str(self._filter_combo.currentData() or "all")
+        sort_by = str(self._sort_combo.currentData() or "newest")
+        search = self._game_search.text().strip()
+
+        self._btn_refresh.setEnabled(False)
+        self._btn_refresh.setText("Đang tải...")
+
+        def _on_loaded(result) -> None:
+            if seq != self._req_seq:
+                return
+            self._btn_refresh.setEnabled(True)
+            self._btn_refresh.setText("Làm mới")
+            data, err = result
+            if data is None:
+                self._conn_banner.setText(err or "Không thể kết nối Server quản trị.")
+                self._conn_banner.setVisible(True)
+                return
+            self._conn_banner.setVisible(False)
+            self._apply_overview(data.get("overview") or {})
+            self._apply_stats(data.get("stats") or {})
+            self._apply_games_page(data.get("games_page") or {})
+
+        self._run_async(
+            fetch_admin_dashboard,
+            _on_loaded,
+            self._server_url,
+            page=self._page,
+            page_size=self._page_size,
+            filter_mode=fmode,
+            search=search,
+            sort=sort_by,
+        )
 
     def _on_filter_changed(self) -> None:
         self._page = 1
-        self._load_games_page()
+        self.refresh_all()
 
     def _prev_page(self) -> None:
         if self._page > 1:
             self._page -= 1
-            self._load_games_page()
+            self.refresh_all()
 
     def _next_page(self) -> None:
         if self._page < self._total_pages:
             self._page += 1
-            self._load_games_page()
+            self.refresh_all()
 
-    def _load_overview(self) -> None:
-        ov, _ = fetch_admin_overview(self._server_url)
-        if ov is None:
-            self._conn_banner.setText("Không thể kết nối Server quản trị.")
-            self._conn_banner.setVisible(True)
-            for k in self._kpi_labels:
-                self._kpi_labels[k].setText("0")
-            return
-        self._conn_banner.setVisible(False)
+    def _apply_overview(self, ov: dict) -> None:
         self._kpi_labels["total_users"].setText(str(ov.get("total_users", 0)))
         self._kpi_labels["banned_users"].setText(str(ov.get("banned_users", 0)))
         self._kpi_labels["total_games"].setText(str(ov.get("total_games", 0)))
@@ -545,22 +576,45 @@ class AdminView(QWidget):
         self._kpi_labels["avg_elo"].setText(str(int(round(float(ov.get("avg_elo", 1200))))))
         self._kpi_labels["active_rooms"].setText(str(ov.get("active_rooms", 0)))
 
-    def _load_games_page(self) -> None:
-        fmode = str(self._filter_combo.currentData() or "all")
-        search = self._game_search.text().strip()
-        res, _ = fetch_flagged_games(
-            self._server_url,
-            page=self._page,
-            page_size=self._page_size,
-            filter_mode=fmode,
-            search=search,
-        )
-        if res is None:
-            self._games_cache = []
-            self._cheat_table.setRowCount(0)
-            self._reset_scan_card()
-            return
+    def _apply_stats(self, data: dict) -> None:
+        ov = data.get("overview") or {}
+        total_u = max(1, int(ov.get("total_users", 1)))
+        total_g = max(1, int(ov.get("total_games", 1)))
+        flagged_g = int(ov.get("flagged_games", 0))
 
+        dist = data.get("elo_distribution") or []
+        for idx, (_lbl, bar, val_lbl) in enumerate(self._elo_bars):
+            cnt = int(dist[idx]["count"]) if idx < len(dist) else 0
+            pct = int(round(cnt * 100.0 / total_u))
+            bar.setValue(pct)
+            val_lbl.setText(f"{cnt} - {pct}%")
+
+        res_map = data.get("result_breakdown") or {}
+        self._res_tiles["white"].setText(str(res_map.get("white", 0)))
+        self._res_tiles["black"].setText(str(res_map.get("black", 0)))
+        self._res_tiles["draw"].setText(str(res_map.get("draw", 0)))
+        self._res_tiles["flag_rate"].setText(f"{(flagged_g * 100.0 / total_g):.1f}%")
+
+        tops = data.get("top_players") or []
+        self._top_players_cache = tops
+        self._top_table.setUpdatesEnabled(False)
+        self._top_table.setRowCount(len(tops))
+        for r, p in enumerate(tops):
+            vals = [
+                str(r + 1),
+                p.get("display_name") or p.get("username") or "",
+                str(p.get("elo", 1200)),
+                str(p.get("wins", 0)),
+                str(p.get("draws", 0)),
+                str(p.get("losses", 0)),
+            ]
+            for col, txt in enumerate(vals):
+                it = QTableWidgetItem(txt)
+                it.setTextAlignment(Qt.AlignCenter)
+                self._top_table.setItem(r, col, it)
+        self._top_table.setUpdatesEnabled(True)
+
+    def _apply_games_page(self, res: dict) -> None:
         games = res.get("games", [])
         self._total_games = int(res.get("total", len(games)))
         self._page = int(res.get("page", 1))
@@ -604,7 +658,7 @@ class AdminView(QWidget):
 
         if games:
             self._cheat_table.selectRow(0)
-            self._load_and_show_game_evidence(games[0])
+            self._load_game_evidence_async(games[0])
         else:
             self._reset_scan_card()
 
@@ -629,12 +683,22 @@ class AdminView(QWidget):
             lbl.setText("--")
         self._evidence_lbl.setText("Chọn một ván đấu để xem bằng chứng phân tích.")
 
-    def _load_and_show_game_evidence(self, g: dict) -> None:
-        detail, _ = fetch_game_detail(self._server_url, int(g["id"]))
-        merged = detail if detail is not None else g
-        self._update_scan_card(merged)
+    def _load_game_evidence_async(self, g: dict) -> None:
+        self._update_scan_card(g, loading_evidence=True)
+        self._detail_seq += 1
+        dseq = self._detail_seq
+        gid = int(g["id"])
 
-    def _update_scan_card(self, g: dict) -> None:
+        def _done(result) -> None:
+            if dseq != self._detail_seq:
+                return
+            detail, _ = result
+            if detail is not None:
+                self._update_scan_card(detail, loading_evidence=False)
+
+        self._run_async(fetch_game_detail, _done, self._server_url, gid)
+
+    def _update_scan_card(self, g: dict, loading_evidence: bool = False) -> None:
         gid = g.get("id", "")
         flagged = bool(g.get("is_cheat_flagged", 0))
         prob = float(g.get("cheat_probability", 0.0)) * 100.0
@@ -675,9 +739,12 @@ class AdminView(QWidget):
         self._scan_metrics["timing"].setText(f"{robotic:.0f}%" if robotic > 0 else "--")
         self._scan_metrics["winner"].setText(self._winner_vi(g))
 
+        if loading_evidence:
+            self._evidence_lbl.setText("Đang tải chi tiết bằng chứng từ Server...")
+            return
+
         lines: list[str] = []
-        reasons = ev.get("reasons") or []
-        for r in reasons:
+        for r in (ev.get("reasons") or []):
             lines.append(f"- {r}")
         sus_moves = ev.get("suspicious_moves") or []
         if sus_moves:
@@ -691,84 +758,68 @@ class AdminView(QWidget):
     def _on_game_selected(self) -> None:
         row = self._cheat_table.currentRow()
         if 0 <= row < len(self._games_cache):
-            self._load_and_show_game_evidence(self._games_cache[row])
+            self._load_game_evidence_async(self._games_cache[row])
 
-    def _load_general_stats(self) -> None:
-        data, _ = fetch_admin_stats(self._server_url)
-        if data is None:
+    def _open_profile_modal_async(self, username: str) -> None:
+        if not username:
             return
-        ov = data.get("overview") or {}
-        total_u = max(1, int(ov.get("total_users", 1)))
-        total_g = max(1, int(ov.get("total_games", 1)))
-        flagged_g = int(ov.get("flagged_games", 0))
 
-        dist = data.get("elo_distribution") or []
-        for idx, (_lbl, bar, val_lbl) in enumerate(self._elo_bars):
-            cnt = int(dist[idx]["count"]) if idx < len(dist) else 0
-            pct = int(round(cnt * 100.0 / total_u))
-            bar.setValue(pct)
-            val_lbl.setText(f"{cnt} - {pct}%")
+        def _done(result) -> None:
+            user, games, err = result
+            if user is None:
+                show_warning(self, "Không tải được hồ sơ", err or "Lỗi kết nối Server.")
+                return
+            PlayerProfileDialog(user, self, games=games).exec()
 
-        res_map = data.get("result_breakdown") or {}
-        self._res_tiles["white"].setText(str(res_map.get("white", 0)))
-        self._res_tiles["black"].setText(str(res_map.get("black", 0)))
-        self._res_tiles["draw"].setText(str(res_map.get("draw", 0)))
-        self._res_tiles["flag_rate"].setText(f"{(flagged_g * 100.0 / total_g):.1f}%")
+        self._run_async(fetch_profile, _done, self._server_url, username)
 
-        terms = data.get("termination_breakdown") or []
-        self._term_table.setRowCount(len(terms))
-        for r, item in enumerate(terms):
-            t_it = QTableWidgetItem(format_termination_vi(item.get("termination", "")))
-            t_it.setTextAlignment(Qt.AlignCenter)
-            c_it = QTableWidgetItem(str(item.get("count", 0)))
-            c_it.setTextAlignment(Qt.AlignCenter)
-            self._term_table.setItem(r, 0, t_it)
-            self._term_table.setItem(r, 1, c_it)
+    def _toggle_ban_user(self, username: str, banned: bool) -> bool:
+        action_txt = "khóa" if banned else "mở khóa"
+        ok = show_confirm(
+            self,
+            f"Xác nhận {action_txt} tài khoản",
+            f"Bạn chắc chắn muốn {action_txt} tài khoản {username}?",
+            confirm_text="Khóa tài khoản" if banned else "Mở khóa",
+            cancel_text="Hủy",
+            danger=banned,
+        )
+        if not ok:
+            return False
+        _, err = ban_user_account(self._server_url, username, banned=banned)
+        if err:
+            show_warning(self, "Thao tác thất bại", err)
+            return False
+        show_toast(self, f"Đã {action_txt} tài khoản {username}", "success")
+        return True
 
-        tops = data.get("top_players") or []
-        self._top_players_cache = tops
-        self._top_table.setRowCount(len(tops))
-        for r, p in enumerate(tops):
-            vals = [
-                str(r + 1),
-                p.get("display_name") or p.get("username") or "",
-                str(p.get("elo", 1200)),
-                str(p.get("wins", 0)),
-                str(p.get("losses", 0)),
-            ]
-            for col, txt in enumerate(vals):
-                it = QTableWidgetItem(txt)
-                it.setTextAlignment(Qt.AlignCenter)
-                self._top_table.setItem(r, col, it)
-
-    def _open_top_player_profile(self, row: int, _col: int) -> None:
-        if row < 0 or row >= len(self._top_players_cache):
-            return
-        uname = self._top_players_cache[row].get("username", "")
-        if not uname:
-            return
-        user, games, err = fetch_profile(self._server_url, uname)
-        if user is None:
-            show_warning(self, "Không tải được hồ sơ", err or "Lỗi kết nối Server.")
-            return
-        PlayerProfileDialog(user, self, games=games).exec()
-
-    def _view_winner_profile(self) -> None:
+    def _open_selected_game_detail(self) -> None:
         row = self._cheat_table.currentRow()
         if row < 0 or row >= len(self._games_cache):
             show_toast(self, "Vui lòng chọn một ván đấu trước", "warning")
             return
-        g = self._games_cache[row]
-        winner = g.get("winner")
-        target = g.get("white_player") if winner == "white" else (g.get("black_player") if winner == "black" else "")
-        if not target:
-            show_toast(self, "Ván hòa không có người thắng", "warning")
-            return
-        user, games, err = fetch_profile(self._server_url, target)
-        if user is None:
-            show_warning(self, "Không tải được hồ sơ", err or "Lỗi kết nối Server.")
-            return
-        PlayerProfileDialog(user, self, games=games).exec()
+        gid = int(self._games_cache[row]["id"])
+
+        def _done(result) -> None:
+            detail, err = result
+            if detail is None:
+                show_warning(self, "Không tải được chi tiết", err or "Lỗi kết nối Server.")
+                return
+            dlg = GameDetailDialog(
+                game=detail,
+                server_url=self._server_url,
+                on_view_profile=self._open_profile_modal_async,
+                on_toggle_ban=self._toggle_ban_user,
+                parent=self,
+            )
+            dlg.ban_changed.connect(self.refresh_all)
+            dlg.exec()
+
+        self._run_async(fetch_game_detail, _done, self._server_url, gid)
+
+    def _open_top_player_profile(self, row: int, _col: int) -> None:
+        if 0 <= row < len(self._top_players_cache):
+            uname = self._top_players_cache[row].get("username", "")
+            self._open_profile_modal_async(uname)
 
     def _rescan_selected(self) -> None:
         row = self._cheat_table.currentRow()
@@ -776,47 +827,23 @@ class AdminView(QWidget):
             show_toast(self, "Vui lòng chọn một ván đấu trước khi quét", "warning")
             return
         g = self._games_cache[row]
-        gid = g["id"]
-        res, err = scan_game_on_server(self._server_url, gid)
-        if err or res is None:
-            show_warning(self, "Không thể quét trận đấu", err or "Lỗi kết nối Server.")
-            return
-        merged = {
-            **g,
-            "is_cheat_flagged": res.get("is_cheat_flagged", False),
-            "cheat_probability": res.get("cheat_probability", 0.0),
-            "acpl": res.get("acpl", 0.0),
-            "engine_match_rate": res.get("top1_match_rate", 0.0),
-            "evidence": res.get("evidence") or {},
-        }
-        self._update_scan_card(merged)
-        self._load_overview()
-        show_toast(self, f"Đã hoàn tất phân tích trận {gid}", "success")
+        gid = int(g["id"])
+        show_toast(self, f"Đang quét phân tích trận {gid}...", "info")
 
-    def _ban_selected(self) -> None:
-        row = self._cheat_table.currentRow()
-        if row < 0 or row >= len(self._games_cache):
-            show_toast(self, "Vui lòng chọn một ván đấu trước", "warning")
-            return
-        g = self._games_cache[row]
-        winner = g.get("winner")
-        target = g.get("white_player") if winner == "white" else (g.get("black_player") if winner == "black" else "")
-        if not target:
-            show_toast(self, "Ván hòa không có người thắng để khóa", "warning")
-            return
-        ok = show_confirm(
-            self,
-            "Xác nhận khóa tài khoản",
-            f"Bạn chắc chắn muốn khóa tài khoản {target}?",
-            confirm_text="Khóa tài khoản",
-            cancel_text="Hủy",
-            danger=True,
-        )
-        if not ok:
-            return
-        _, err = ban_user_account(self._server_url, target, banned=True)
-        if err:
-            show_warning(self, "Không thể khóa tài khoản", err)
-            return
-        self._load_overview()
-        show_toast(self, f"Đã khóa tài khoản {target}", "success")
+        def _done(result) -> None:
+            res, err = result
+            if err or res is None:
+                show_warning(self, "Không thể quét trận đấu", err or "Lỗi kết nối Server.")
+                return
+            merged = {
+                **g,
+                "is_cheat_flagged": res.get("is_cheat_flagged", False),
+                "cheat_probability": res.get("cheat_probability", 0.0),
+                "acpl": res.get("acpl", 0.0),
+                "engine_match_rate": res.get("top1_match_rate", 0.0),
+                "evidence": res.get("evidence") or {},
+            }
+            self._update_scan_card(merged, loading_evidence=False)
+            show_toast(self, f"Đã hoàn tất quét trận {gid}", "success")
+
+        self._run_async(scan_game_on_server, _done, self._server_url, gid)

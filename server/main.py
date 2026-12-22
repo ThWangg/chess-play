@@ -145,6 +145,32 @@ async def api_admin_stats() -> dict:
     return data
 
 
+@fastapi_app.get("/api/admin/dashboard")
+async def api_admin_dashboard(
+    page: int = 1,
+    page_size: int = 50,
+    filter_mode: str = "all",
+    search: str = "",
+    sort: str = "newest",
+) -> dict:
+    """API gộp 1 request duy nhất đọc từ bảng tổng hợp DWH + phân trang ván đấu."""
+    stats = db.get_general_stats()
+    stats["overview"]["active_rooms"] = len(manager.rooms)
+    stats["overview"]["waiting_players"] = len(manager.waiting_queue)
+    games_page = db.get_flagged_games_paginated(
+        page=page,
+        page_size=page_size,
+        filter_mode=filter_mode,
+        search=search,
+        sort_by=sort,
+    )
+    return {
+        "overview": stats["overview"],
+        "stats": stats,
+        "games_page": games_page,
+    }
+
+
 @fastapi_app.get("/api/admin/flagged-games")
 async def api_admin_flagged_games(
     page: int = 1,
@@ -152,6 +178,7 @@ async def api_admin_flagged_games(
     limit: int | None = None,
     filter_mode: str = "all",
     search: str = "",
+    sort: str = "newest",
 ) -> dict:
     eff_size = limit if limit is not None else page_size
     return db.get_flagged_games_paginated(
@@ -159,6 +186,7 @@ async def api_admin_flagged_games(
         page_size=eff_size,
         filter_mode=filter_mode,
         search=search,
+        sort_by=sort,
     )
 
 

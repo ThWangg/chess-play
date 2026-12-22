@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QRectF, Qt, QTimer
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QRectF, QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -517,3 +519,284 @@ class PlayerProfileDialog(QDialog):
         lay.addLayout(btn_row)
 
         outer.addLayout(lay)
+
+
+class AsyncTaskThread(QThread):
+    completed = Signal(object)
+
+    def __init__(self, fn, *args, parent=None, **kwargs) -> None:
+        super().__init__(parent)
+        self._fn = fn
+        self._args = args
+        self._kwargs = kwargs
+
+    def run(self) -> None:
+        try:
+            res = self._fn(*self._args, **self._kwargs)
+        except Exception as exc:
+            res = (None, str(exc))
+        self.completed.emit(res)
+
+
+class GameDetailDialog(QDialog):
+    ban_changed = Signal()
+
+    def __init__(
+        self,
+        game: dict,
+        server_url: str,
+        on_view_profile,
+        on_toggle_ban,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._game = game
+        self._server_url = server_url
+        self._on_view_profile = on_view_profile
+        self._on_toggle_ban = on_toggle_ban
+        self.setWindowTitle(f"Chi tiết ván đấu {game.get('id', '')}")
+        self.setModal(True)
+        self.setFixedWidth(640)
+        self.setStyleSheet("""
+            QDialog { background-color: #262421; color: #e6e6e6; }
+            QLabel { color: #e6e6e6; background: transparent; }
+        """)
+        self._setup_ui()
+
+    def _setup_ui(self) -> None:
+        g = self._game
+        flagged = bool(g.get("is_cheat_flagged", 0))
+        prob = float(g.get("cheat_probability", 0.0)) * 100.0
+        acpl = float(g.get("acpl", 0.0))
+        match_rate = float(g.get("engine_match_rate", 0.0)) * 100.0
+        ev = g.get("evidence") or {}
+        accent = "#c0392b" if flagged else ("#e67e22" if prob >= 40.0 else "#81b64c")
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        bar = QFrame()
+        bar.setFixedHeight(4)
+        bar.setStyleSheet(f"background-color: {accent}; border: none;")
+        outer.addWidget(bar)
+
+        lay = QVBoxLayout()
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        title = QLabel(f"Ván đấu mã {g.get('id', '')}")
+        title.setFont(QFont("Arial", 15, QFont.Bold))
+        title.setStyleSheet("color: #ffffff;")
+        head.addWidget(title)
+        head.addStretch()
+
+        term_lbl = QLabel(
+            f"{format_mode_vi(g.get('mode', ''))} - {format_termination_vi(g.get('termination', ''))}"
+        )
+        term_lbl.setFont(QFont("Arial", 10, QFont.Bold))
+        term_lbl.setStyleSheet("color: #bababa;")
+        head.addWidget(term_lbl)
+        lay.addLayout(head)
+
+        players_row = QHBoxLayout()
+        players_row.setSpacing(12)
+        w_prof = g.get("white_profile") or {"username": g.get("white_player", ""), "display_name": g.get("white_player", "")}
+        b_prof = g.get("black_profile") or {"username": g.get("black_player", ""), "display_name": g.get("black_player", "")}
+        winner = g.get("winner", "draw")
+        players_row.addWidget(self._build_player_card("Cầm Trắng", w_prof, winner == "white"))
+        players_row.addWidget(self._build_player_card("Cầm Đen", b_prof, winner == "black"))
+        lay.addLayout(players_row)
+
+        ev_card = QFrame()
+        ev_card.setStyleSheet("background-color: #1e1d1a; border-radius: 8px;")
+        ev_lay = QVBoxLayout(ev_card)
+        ev_lay.setContentsMargins(14, 12, 14, 12)
+        ev_lay.setSpacing(8)
+
+        ev_head = QHBoxLayout()
+        ev_t = QLabel("Phân tích chống gian lận")
+        ev_t.setFont(QFont("Arial", 11, QFont.Bold))
+        ev_t.setStyleSheet("color: #ffffff;")
+        ev_head.addWidget(ev_t)
+        ev_head.addStretch()
+
+        status_txt = "Nghi vấn gian lận" if flagged else ("Cần theo dõi" if prob >= 40.0 else "Hợp lệ")
+        status_bg = "#59201c" if flagged else ("#5c3d15" if prob >= 40.0 else "#2d4a22")
+        status_fg = "#f1948a" if flagged else ("#f8c471" if prob >= 40.0 else "#a9dfbf")
+        badge = QLabel(status_txt)
+        badge.setFont(QFont("Arial", 10, QFont.Bold))
+        badge.setStyleSheet(
+            f"background-color: {status_bg}; color: {status_fg}; border-radius: 10px; padding: 3px 10px;"
+        )
+        ev_head.addWidget(badge)
+        ev_lay.addLayout(ev_head)
+
+        pbar = QProgressBar()
+        pbar.setRange(0, 100)
+        pbar.setValue(int(min(100, max(0, round(prob)))))
+        pbar.setFixedHeight(8)
+        pbar.setTextVisible(False)
+        pbar.setStyleSheet(
+            f"QProgressBar {{ background-color: #262421; border: none; border-radius: 4px; }}"
+            f"QProgressBar::chunk {{ background-color: {accent}; border-radius: 4px; }}"
+        )
+        ev_lay.addWidget(pbar)
+
+        metric_txt = QLabel(
+            f"Xác suất gian lận: {prob:.1f}%   -   Sai số trung bình: {acpl:.1f}   -   "
+            f"Khớp nước tối ưu: {match_rate:.1f}%"
+        )
+        metric_txt.setFont(QFont("Arial", 10, QFont.Bold))
+        metric_txt.setStyleSheet("color: #e6e6e6;")
+        ev_lay.addWidget(metric_txt)
+
+        lines = [f"- {r}" for r in (ev.get("reasons") or [])]
+        sus = ev.get("suspicious_moves") or []
+        if sus:
+            parts = [f"Nước {m['move_no']} {m['san']} - {m['time_sec']} giây - Sai số {m['cpl']}" for m in sus[:6]]
+            lines.append("Nước đi nghi vấn: " + " ; ".join(parts))
+        if lines:
+            ev_body = QLabel("\n".join(lines))
+            ev_body.setWordWrap(True)
+            ev_body.setFont(QFont("Arial", 10))
+            ev_body.setStyleSheet("color: #d6d4d1;")
+            ev_lay.addWidget(ev_body)
+
+        lay.addWidget(ev_card)
+
+        pgn_text = (g.get("pgn") or "").strip()
+        if pgn_text:
+            pgn_lbl = QLabel("Biên bản nước đi")
+            pgn_lbl.setFont(QFont("Arial", 10, QFont.Bold))
+            pgn_lbl.setStyleSheet("color: #bababa;")
+            lay.addWidget(pgn_lbl)
+
+            pgn_box = QPlainTextEdit()
+            pgn_box.setReadOnly(True)
+            pgn_box.setPlainText(pgn_text)
+            pgn_box.setFixedHeight(90)
+            pgn_box.setFont(QFont("Consolas", 9))
+            pgn_box.setStyleSheet(
+                "background-color: #1e1d1a; color: #cfcdc9; border: 1px solid #3c3a37; "
+                "border-radius: 6px; padding: 6px;"
+            )
+            lay.addWidget(pgn_box)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_close = QPushButton("Đóng")
+        btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.setStyleSheet(
+            "QPushButton { background-color: #3c3a37; color: #ffffff; border: none; "
+            "border-radius: 6px; padding: 8px 18px; font-weight: bold; }"
+            "QPushButton:hover { background-color: #4d4a46; }"
+        )
+        btn_close.clicked.connect(self.accept)
+        btn_row.addWidget(btn_close)
+        lay.addLayout(btn_row)
+
+        outer.addLayout(lay)
+
+    def _build_player_card(self, side_label: str, prof: dict, is_winner: bool) -> QFrame:
+        card = QFrame()
+        card.setStyleSheet(
+            "QFrame { background-color: #1e1d1a; border: 1px solid #3c3a37; border-radius: 8px; }"
+        )
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 10, 12, 10)
+        cl.setSpacing(8)
+
+        top = QHBoxLayout()
+        top.setSpacing(10)
+
+        disp = prof.get("display_name") or prof.get("username") or "Người chơi"
+        uname = prof.get("username") or ""
+        is_banned = bool(prof.get("is_banned", 0))
+        is_admin = prof.get("role") == "admin"
+
+        av = QLabel()
+        av.setFixedSize(44, 44)
+        av.setAlignment(Qt.AlignCenter)
+        av.setStyleSheet("padding: 0px; margin: 0px; border: none; background: transparent;")
+        av.setPixmap(build_avatar_pixmap(prof.get("avatar_b64", ""), disp, 44))
+        top.addWidget(av)
+
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        side_txt = f"{side_label} - Thắng" if is_winner else side_label
+        s_lbl = QLabel(side_txt)
+        s_lbl.setFont(QFont("Arial", 9, QFont.Bold))
+        s_lbl.setStyleSheet(
+            f"color: {'#81b64c' if is_winner else '#9e9b97'}; border: none; background: transparent;"
+        )
+        info.addWidget(s_lbl)
+
+        n_lbl = QLabel(disp)
+        n_lbl.setFont(QFont("Arial", 11, QFont.Bold))
+        n_lbl.setStyleSheet("color: #ffffff; border: none; background: transparent;")
+        info.addWidget(n_lbl)
+
+        sub_lbl = QLabel(f"Tài khoản: {uname} - Elo {prof.get('elo', 1200)}")
+        sub_lbl.setFont(QFont("Arial", 9))
+        sub_lbl.setStyleSheet("color: #bababa; border: none; background: transparent;")
+        info.addWidget(sub_lbl)
+        top.addLayout(info, stretch=1)
+        cl.addLayout(top)
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(6)
+
+        btn_prof = QPushButton("Xem hồ sơ")
+        btn_prof.setCursor(Qt.PointingHandCursor)
+        btn_prof.setStyleSheet(
+            "QPushButton { background-color: #3c3a37; color: #ffffff; border: none; "
+            "border-radius: 5px; padding: 5px 10px; font-size: 11px; font-weight: bold; }"
+            "QPushButton:hover { background-color: #4d4a46; }"
+        )
+        btn_prof.clicked.connect(lambda: self._on_view_profile(uname))
+        act_row.addWidget(btn_prof)
+
+        btn_ban = QPushButton("Mở khóa" if is_banned else "Khóa tài khoản")
+        btn_ban.setCursor(Qt.PointingHandCursor)
+        if is_admin:
+            btn_ban.setEnabled(False)
+            btn_ban.setText("Quản trị viên")
+            btn_ban.setStyleSheet(
+                "QPushButton { background-color: #262421; color: #777777; border: none; "
+                "border-radius: 5px; padding: 5px 10px; font-size: 11px; font-weight: bold; }"
+            )
+        else:
+            self._style_ban_btn(btn_ban, is_banned)
+            state = {"banned": is_banned}
+
+            def _toggle() -> None:
+                target_ban = not state["banned"]
+                ok = self._on_toggle_ban(uname, target_ban)
+                if ok:
+                    state["banned"] = target_ban
+                    btn_ban.setText("Mở khóa" if target_ban else "Khóa tài khoản")
+                    self._style_ban_btn(btn_ban, target_ban)
+                    self.ban_changed.emit()
+
+            btn_ban.clicked.connect(_toggle)
+
+        act_row.addWidget(btn_ban)
+        cl.addLayout(act_row)
+        return card
+
+    @staticmethod
+    def _style_ban_btn(btn: QPushButton, is_banned: bool) -> None:
+        if is_banned:
+            btn.setStyleSheet(
+                "QPushButton { background-color: #2980b9; color: #ffffff; border: none; "
+                "border-radius: 5px; padding: 5px 10px; font-size: 11px; font-weight: bold; }"
+                "QPushButton:hover { background-color: #3498db; }"
+            )
+        else:
+            btn.setStyleSheet(
+                "QPushButton { background-color: #922b21; color: #ffffff; border: none; "
+                "border-radius: 5px; padding: 5px 10px; font-size: 11px; font-weight: bold; }"
+                "QPushButton:hover { background-color: #c0392b; }"
+            )

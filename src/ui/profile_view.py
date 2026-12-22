@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from src.core.constants import DEFAULT_SERVER_URL
 from src.ui.api_client import fetch_profile, update_profile_account
 from src.ui.notifications import (
+    AsyncTaskThread,
     PlayerProfileDialog,
     build_avatar_pixmap,
     encode_image_to_avatar_b64,
@@ -40,6 +41,8 @@ class ProfileView(QWidget):
         self._current_user: dict | None = None
         self._pending_avatar_b64: str | None = None
         self._games_cache: list[dict] = []
+        self._req_seq = 0
+        self._active_threads: list[AsyncTaskThread] = []
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -55,15 +58,16 @@ class ProfileView(QWidget):
         top.addWidget(title)
         top.addStretch()
 
-        btn_refresh = QPushButton("Làm mới")
-        btn_refresh.setCursor(Qt.PointingHandCursor)
-        btn_refresh.setStyleSheet(
+        self._btn_refresh = QPushButton("Làm mới")
+        self._btn_refresh.setCursor(Qt.PointingHandCursor)
+        self._btn_refresh.setStyleSheet(
             "QPushButton { background-color: #3c3a37; color: #ffffff; border: none; "
             "border-radius: 6px; padding: 7px 14px; font-weight: bold; }"
             "QPushButton:hover { background-color: #4d4a46; }"
+            "QPushButton:disabled { background-color: #242220; color: #888888; }"
         )
-        btn_refresh.clicked.connect(self.refresh)
-        top.addWidget(btn_refresh)
+        self._btn_refresh.clicked.connect(self.refresh)
+        top.addWidget(self._btn_refresh)
 
         btn_back = QPushButton("Quay lại bàn cờ")
         btn_back.setCursor(Qt.PointingHandCursor)
@@ -278,41 +282,66 @@ class ProfileView(QWidget):
         self._stat_labels["draws"].setText(str(user.get("draws", 0)))
         self._stat_labels["losses"].setText(str(user.get("losses", 0)))
 
+    def _run_async(self, fn, callback, *args, **kwargs) -> None:
+        t = AsyncTaskThread(fn, *args, parent=self, **kwargs)
+
+        def _done(res) -> None:
+            if t in self._active_threads:
+                self._active_threads.remove(t)
+            t.deleteLater()
+            callback(res)
+
+        t.completed.connect(_done)
+        self._active_threads.append(t)
+        t.start()
+
     def refresh(self) -> None:
         if not self._username:
             self._table.setRowCount(0)
             return
-        user, srv_games, err = fetch_profile(self._server_url, self._username)
-        if user is None:
-            show_warning(self, "Không tải được hồ sơ", err or "Không thể kết nối Server.")
-            return
+        self._req_seq += 1
+        seq = self._req_seq
+        self._btn_refresh.setEnabled(False)
+        self._btn_refresh.setText("Đang tải...")
 
-        self._current_user = user
-        self._pending_avatar_b64 = None
-        self._games_cache = srv_games
-        self._apply_user_card(user)
-        self.profile_updated.emit(user)
+        def _done(result) -> None:
+            if seq != self._req_seq:
+                return
+            self._btn_refresh.setEnabled(True)
+            self._btn_refresh.setText("Làm mới")
+            user, srv_games, err = result
+            if user is None:
+                show_warning(self, "Không tải được hồ sơ", err or "Không thể kết nối Server.")
+                return
 
-        self._table.setUpdatesEnabled(False)
-        self._table.setRowCount(0)
-        for g in srv_games:
-            row = self._table.rowCount()
-            self._table.insertRow(row)
-            winner = g.get("winner", "draw")
-            res_text = "Trắng thắng" if winner == "white" else ("Đen thắng" if winner == "black" else "Hòa")
-            vals = [
-                g.get("white_player", ""),
-                g.get("black_player", ""),
-                res_text,
-                format_termination_vi(g.get("termination", "")),
-                format_mode_vi(g.get("mode", "")),
-                str(g.get("created_at", ""))[:16].replace("T", " "),
-            ]
-            for col, v in enumerate(vals):
-                item = QTableWidgetItem(v)
-                item.setTextAlignment(Qt.AlignCenter)
-                self._table.setItem(row, col, item)
-        self._table.setUpdatesEnabled(True)
+            self._current_user = user
+            self._pending_avatar_b64 = None
+            self._games_cache = srv_games
+            self._apply_user_card(user)
+            self.profile_updated.emit(user)
+
+            self._table.setUpdatesEnabled(False)
+            self._table.setRowCount(0)
+            for g in srv_games:
+                row = self._table.rowCount()
+                self._table.insertRow(row)
+                winner = g.get("winner", "draw")
+                res_text = "Trắng thắng" if winner == "white" else ("Đen thắng" if winner == "black" else "Hòa")
+                vals = [
+                    g.get("white_player", ""),
+                    g.get("black_player", ""),
+                    res_text,
+                    format_termination_vi(g.get("termination", "")),
+                    format_mode_vi(g.get("mode", "")),
+                    str(g.get("created_at", ""))[:16].replace("T", " "),
+                ]
+                for col, v in enumerate(vals):
+                    item = QTableWidgetItem(v)
+                    item.setTextAlignment(Qt.AlignCenter)
+                    self._table.setItem(row, col, item)
+            self._table.setUpdatesEnabled(True)
+
+        self._run_async(fetch_profile, _done, self._server_url, self._username)
 
     def _open_opponent_profile(self) -> None:
         row = self._table.currentRow()
@@ -325,8 +354,12 @@ class ProfileView(QWidget):
         target = b_name if w_name == self._username else w_name
         if not target:
             return
-        user, games, err = fetch_profile(self._server_url, target)
-        if user is None:
-            show_warning(self, "Không tải được hồ sơ", err or "Không tìm thấy thông tin đối thủ.")
-            return
-        PlayerProfileDialog(user, self, games=games).exec()
+
+        def _done(result) -> None:
+            user, games, err = result
+            if user is None:
+                show_warning(self, "Không tải được hồ sơ", err or "Không tìm thấy thông tin đối thủ.")
+                return
+            PlayerProfileDialog(user, self, games=games).exec()
+
+        self._run_async(fetch_profile, _done, self._server_url, target)

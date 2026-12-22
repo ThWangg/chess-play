@@ -17,7 +17,13 @@ from PySide6.QtWidgets import (
 
 from src.core.constants import DEFAULT_SERVER_URL
 from src.ui.api_client import fetch_players, fetch_profile
-from src.ui.notifications import PlayerProfileDialog, build_avatar_pixmap, show_toast, show_warning
+from src.ui.notifications import (
+    AsyncTaskThread,
+    PlayerProfileDialog,
+    build_avatar_pixmap,
+    show_toast,
+    show_warning,
+)
 
 
 class PlayersView(QWidget):
@@ -30,6 +36,8 @@ class PlayersView(QWidget):
         self._page_size = 50
         self._total_pages = 1
         self._total = 0
+        self._req_seq = 0
+        self._active_threads: list[AsyncTaskThread] = []
         self._players_cache: list[dict] = []
         self._default_icon = QIcon(build_avatar_pixmap("", "", 24))
         self._setup_ui()
@@ -47,15 +55,16 @@ class PlayersView(QWidget):
         top.addWidget(title)
         top.addStretch()
 
-        btn_refresh = QPushButton("Làm mới")
-        btn_refresh.setCursor(Qt.PointingHandCursor)
-        btn_refresh.setStyleSheet(
+        self._btn_refresh = QPushButton("Làm mới")
+        self._btn_refresh.setCursor(Qt.PointingHandCursor)
+        self._btn_refresh.setStyleSheet(
             "QPushButton { background-color: #3c3a37; color: #ffffff; border: none; "
             "border-radius: 6px; padding: 7px 14px; font-weight: bold; }"
             "QPushButton:hover { background-color: #4d4a46; }"
+            "QPushButton:disabled { background-color: #242220; color: #888888; }"
         )
-        btn_refresh.clicked.connect(self.refresh)
-        top.addWidget(btn_refresh)
+        self._btn_refresh.clicked.connect(self.refresh)
+        top.addWidget(self._btn_refresh)
 
         btn_back = QPushButton("Quay lại bàn cờ")
         btn_back.setCursor(Qt.PointingHandCursor)
@@ -193,6 +202,19 @@ class PlayersView(QWidget):
         pager.addWidget(self._btn_next)
         root.addLayout(pager)
 
+    def _run_async(self, fn, callback, *args, **kwargs) -> None:
+        t = AsyncTaskThread(fn, *args, parent=self, **kwargs)
+
+        def _done(res) -> None:
+            if t in self._active_threads:
+                self._active_threads.remove(t)
+            t.deleteLater()
+            callback(res)
+
+        t.completed.connect(_done)
+        self._active_threads.append(t)
+        t.start()
+
     def set_server(self, server_url: str) -> None:
         self._server_url = server_url
         self._page = 1
@@ -213,67 +235,81 @@ class PlayersView(QWidget):
             self.refresh()
 
     def refresh(self) -> None:
+        self._req_seq += 1
+        seq = self._req_seq
         search = self._search_edit.text().strip()
         sort_by = str(self._sort_combo.currentData() or "elo")
-        res, err = fetch_players(
+        self._btn_refresh.setEnabled(False)
+        self._btn_refresh.setText("Đang tải...")
+
+        def _done(result) -> None:
+            if seq != self._req_seq:
+                return
+            self._btn_refresh.setEnabled(True)
+            self._btn_refresh.setText("Làm mới")
+            res, err = result
+            if res is None:
+                self._err_banner.setText(err or "Không thể tải danh sách người chơi từ Server.")
+                self._err_banner.setVisible(True)
+                self._players_cache = []
+                self._table.setRowCount(0)
+                return
+
+            self._err_banner.setVisible(False)
+            players = res.get("players", [])
+            self._total = int(res.get("total", len(players)))
+            self._page = int(res.get("page", 1))
+            self._total_pages = int(res.get("total_pages", 1))
+            self._players_cache = players
+
+            start_rank = (self._page - 1) * self._page_size + 1
+            self._table.setUpdatesEnabled(False)
+            self._table.setRowCount(len(players))
+            for idx, p in enumerate(players):
+                wins = int(p.get("wins", 0))
+                draws = int(p.get("draws", 0))
+                losses = int(p.get("losses", 0))
+                total_g = wins + draws + losses
+                wr = f"{(wins / total_g * 100.0):.1f}%" if total_g > 0 else "0%"
+
+                rank_item = QTableWidgetItem(str(start_rank + idx))
+                rank_item.setTextAlignment(Qt.AlignCenter)
+                self._table.setItem(idx, 0, rank_item)
+
+                disp = p.get("display_name") or p.get("username") or ""
+                av_b64 = p.get("avatar_b64") or ""
+                icon = QIcon(build_avatar_pixmap(av_b64, disp, 24)) if av_b64 else self._default_icon
+                name_item = QTableWidgetItem(icon, f" {disp}")
+                self._table.setItem(idx, 1, name_item)
+
+                vals = [
+                    p.get("username", ""),
+                    str(p.get("elo", 1200)),
+                    str(total_g),
+                    str(wins),
+                    str(draws),
+                    str(losses),
+                    wr,
+                ]
+                for offset, txt in enumerate(vals, start=2):
+                    it = QTableWidgetItem(txt)
+                    it.setTextAlignment(Qt.AlignCenter)
+                    self._table.setItem(idx, offset, it)
+            self._table.setUpdatesEnabled(True)
+
+            self._page_lbl.setText(f"Trang {self._page} / {self._total_pages} - Tổng {self._total} người chơi")
+            self._btn_prev.setEnabled(self._page > 1)
+            self._btn_next.setEnabled(self._page < self._total_pages)
+
+        self._run_async(
+            fetch_players,
+            _done,
             self._server_url,
             page=self._page,
             page_size=self._page_size,
             search=search,
             sort=sort_by,
         )
-        if res is None:
-            self._err_banner.setText(err or "Không thể tải danh sách người chơi từ Server.")
-            self._err_banner.setVisible(True)
-            self._players_cache = []
-            self._table.setRowCount(0)
-            return
-
-        self._err_banner.setVisible(False)
-        players = res.get("players", [])
-        self._total = int(res.get("total", len(players)))
-        self._page = int(res.get("page", 1))
-        self._total_pages = int(res.get("total_pages", 1))
-        self._players_cache = players
-
-        start_rank = (self._page - 1) * self._page_size + 1
-        self._table.setUpdatesEnabled(False)
-        self._table.setRowCount(len(players))
-        for idx, p in enumerate(players):
-            wins = int(p.get("wins", 0))
-            draws = int(p.get("draws", 0))
-            losses = int(p.get("losses", 0))
-            total_g = wins + draws + losses
-            wr = f"{(wins / total_g * 100.0):.1f}%" if total_g > 0 else "0%"
-
-            rank_item = QTableWidgetItem(str(start_rank + idx))
-            rank_item.setTextAlignment(Qt.AlignCenter)
-            self._table.setItem(idx, 0, rank_item)
-
-            disp = p.get("display_name") or p.get("username") or ""
-            av_b64 = p.get("avatar_b64") or ""
-            icon = QIcon(build_avatar_pixmap(av_b64, disp, 24)) if av_b64 else self._default_icon
-            name_item = QTableWidgetItem(icon, f" {disp}")
-            self._table.setItem(idx, 1, name_item)
-
-            vals = [
-                p.get("username", ""),
-                str(p.get("elo", 1200)),
-                str(total_g),
-                str(wins),
-                str(draws),
-                str(losses),
-                wr,
-            ]
-            for offset, txt in enumerate(vals, start=2):
-                it = QTableWidgetItem(txt)
-                it.setTextAlignment(Qt.AlignCenter)
-                self._table.setItem(idx, offset, it)
-        self._table.setUpdatesEnabled(True)
-
-        self._page_lbl.setText(f"Trang {self._page} / {self._total_pages} - Tổng {self._total} người chơi")
-        self._btn_prev.setEnabled(self._page > 1)
-        self._btn_next.setEnabled(self._page < self._total_pages)
 
     def _open_selected_profile(self) -> None:
         row = self._table.currentRow()
@@ -283,8 +319,12 @@ class PlayersView(QWidget):
         uname = self._players_cache[row].get("username", "")
         if not uname:
             return
-        user, games, err = fetch_profile(self._server_url, uname)
-        if user is None:
-            show_warning(self, "Không tải được hồ sơ", err or "Lỗi kết nối Server.")
-            return
-        PlayerProfileDialog(user, self, games=games).exec()
+
+        def _done(result) -> None:
+            user, games, err = result
+            if user is None:
+                show_warning(self, "Không tải được hồ sơ", err or "Lỗi kết nối Server.")
+                return
+            PlayerProfileDialog(user, self, games=games).exec()
+
+        self._run_async(fetch_profile, _done, self._server_url, uname)

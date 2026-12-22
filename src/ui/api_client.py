@@ -123,18 +123,46 @@ def fetch_admin_overview(server_url: str) -> tuple[dict | None, str]:
     return _get_json(f"{base}/api/admin/overview")
 
 
+def fetch_admin_dashboard(
+    server_url: str,
+    page: int = 1,
+    page_size: int = 50,
+    filter_mode: str = "all",
+    search: str = "",
+    sort: str = "newest",
+) -> tuple[dict | None, str]:
+    base = server_url.strip().rstrip("/")
+    qs = urllib.parse.urlencode(
+        {
+            "page": page,
+            "page_size": page_size,
+            "filter_mode": filter_mode,
+            "search": search,
+            "sort": sort,
+        }
+    )
+    return _get_json(f"{base}/api/admin/dashboard?{qs}", timeout=8.0)
+
+
 def fetch_flagged_games(
     server_url: str,
     page: int = 1,
     page_size: int = 50,
     filter_mode: str = "all",
     search: str = "",
+    sort: str = "newest",
 ) -> tuple[dict | None, str]:
     base = server_url.strip().rstrip("/")
     qs = urllib.parse.urlencode(
-        {"page": page, "page_size": page_size, "filter_mode": filter_mode, "search": search}
+        {
+            "page": page,
+            "page_size": page_size,
+            "filter_mode": filter_mode,
+            "search": search,
+            "sort": sort,
+        }
     )
-    return _get_json(f"{base}/api/admin/flagged-games?{qs}")
+    return _get_json(f"{base}/api/admin/flagged-games?{qs}", timeout=8.0)
 
 
 def fetch_game_detail(server_url: str, game_id: int) -> tuple[dict | None, str]:

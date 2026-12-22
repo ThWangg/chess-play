@@ -1,6 +1,10 @@
 """
-Tạo dữ liệu mẫu quy mô lớn (400 người chơi + 3000 ván đấu, trong đó 5% nghi vấn có bằng chứng xác thực).
-Chạy 1 lần trong 1 transaction SQLite (< 0.5s) khi CSDL chưa có dữ liệu mẫu.
+Tạo dữ liệu mẫu chân thực:
+- 417 người chơi ngẫu nhiên + 3 tài khoản mặc định (admin, player1, player2) = 420 tài khoản.
+- 3427 ván đấu (số lẻ tự nhiên), mô phỏng theo thứ tự thời gian với công thức Elo FIDE thật
+  nên Elo cao luôn tương ứng tỷ lệ thắng cao hợp lý.
+- Đúng ~5% (171 ván) là ván nghi vấn gian lận kèm bằng chứng xác thực từ PGN thật.
+- Mọi tài khoản Top đầu đều là tài khoản thật (mật khẩu 123456, riêng admin là admin123).
 """
 from __future__ import annotations
 
@@ -47,8 +51,15 @@ _BIOS = [
     "",
 ]
 
-# Các ván cờ PGN hợp lệ thật (một số tuyến chuẩn đại kiện tướng cho ván nghi vấn engine,
-# và các ván có sai lầm câu lạc bộ cho người chơi bình thường)
+# Các tài khoản thực thụ có mật khẩu thật (123456) ở nhóm hạt giống cao để dễ đăng nhập kiểm thử
+_PRO_SEED_ACCOUNTS = [
+    ("minhquan_gm", "Nguyễn Minh Quân", 1980, "Kiện tướng câu lạc bộ, chuyên phòng thủ Sicilia."),
+    ("hoanganh_pro", "Trần Hoàng Anh", 1940, "Ưa thích thế trận tấn công chiến thuật."),
+    ("thanhtung_vn", "Lê Thành Tùng", 1900, "Chuyên gia cờ tàn và kiểm soát trung tâm."),
+    ("ngoclinh_chess", "Phạm Ngọc Linh", 1860, "Thi đấu cờ tiêu chuẩn và cờ nhanh."),
+    ("giabao_master", "Vũ Gia Bảo", 1830, "Luyện tính toán sâu và khai cuộc Tây Ban Nha."),
+]
+
 _ENGINE_WHITE_PGNS: list[tuple[str, list[tuple[int, str]]]] = [
     (
         "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 "
@@ -134,12 +145,16 @@ def _hash_pw(password: str, salt: str) -> str:
 
 def seed_realistic_dataset(
     conn: sqlite3.Connection,
-    num_players: int = 400,
-    num_games: int = 3000,
+    num_players: int = 417,
+    num_games: int = 3427,
     cheat_ratio: float = 0.05,
-    seed: int = 202612,
+    seed: int = 20261222,
 ) -> None:
-    """Seed 400 người chơi + 3000 ván đấu (5% nghi vấn có bằng chứng xác thực)."""
+    """
+    Seed 420 tài khoản thật + 3427 ván đấu (số lẻ tự nhiên, 5% nghi vấn có bằng chứng xác thực).
+    Elo của từng người chơi được tính trực tiếp từ lịch sử thắng/thua/hòa theo công thức FIDE
+    để đảm bảo người Elo cao luôn có tỷ lệ thắng và số trận thắng hợp lý.
+    """
     existing_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if existing_users >= 50:
         return
@@ -147,19 +162,38 @@ def seed_realistic_dataset(
     rng = random.Random(seed)
     now_dt = datetime.now(timezone.utc)
 
-    # Dùng chung 1 cặp salt/hash cho 400 tài khoản mẫu để khởi tạo < 0.3s
+    # Dùng chung 1 salt/hash cho mật khẩu "123456" để seed < 0.35s, mọi tài khoản đều đăng nhập thật được
     demo_salt = secrets.token_hex(16)
     demo_pw_hash = _hash_pw("123456", demo_salt)
 
-    players_meta: list[tuple[str, str, int]] = [
-        ("admin", "Quản trị viên", 2000),
-        ("player1", "Người chơi 1", 1200),
-        ("player2", "Người chơi 2", 1200),
-    ]
     used_usernames = {"admin", "player1", "player2"}
+    # true_skill quyết định xác suất thắng thực tế; live_elo cập nhật qua từng ván thật
+    true_skill: dict[str, float] = {
+        "admin": 1960.0,
+        "player1": 1310.0,
+        "player2": 1240.0,
+    }
+    live_elo: dict[str, float] = {
+        "admin": 1700.0,
+        "player1": 1200.0,
+        "player2": 1200.0,
+    }
+    all_players: list[str] = ["admin", "player1", "player2"]
     user_rows: list[tuple] = []
 
-    for idx in range(1, num_players + 1):
+    # 5 tài khoản Top hạt giống có tên đăng nhập đẹp, mật khẩu thật 123456
+    for uname, disp, skill, bio in _PRO_SEED_ACCOUNTS:
+        used_usernames.add(uname)
+        true_skill[uname] = float(skill)
+        live_elo[uname] = 1520.0
+        all_players.append(uname)
+        created_at = (now_dt - timedelta(days=rng.randint(95, 180))).isoformat()
+        user_rows.append(
+            (uname, demo_pw_hash, demo_salt, 1520, 0, 0, 0, "player", 0, disp, "", bio, created_at)
+        )
+
+    rem = max(0, num_players - len(_PRO_SEED_ACCOUNTS))
+    for idx in range(1, rem + 1):
         surname = rng.choice(_SURNAMES)
         middle = rng.choice(_MIDDLES)
         given = rng.choice(_GIVENS)
@@ -171,15 +205,18 @@ def seed_realistic_dataset(
             uname = f"{base_slug}{rng.randint(100, 9999)}"
         used_usernames.add(uname)
 
-        # Phân bố Elo tự nhiên (đỉnh quanh 1300-1500, dải 750 -> 2350)
-        elo = int(min(2350, max(750, round(rng.gauss(1420, 310)))))
-        bio = rng.choice(_BIOS)
-        created_at = (now_dt - timedelta(days=rng.randint(5, 180), hours=rng.randint(0, 23))).isoformat()
+        skill = min(2080.0, max(780.0, rng.gauss(1320.0, 265.0)))
+        true_skill[uname] = skill
+        # Khởi điểm gần nhóm hạng (1000-1450), phần còn lại tăng/giảm thật qua các ván đấu
+        init_elo = int(min(1550, max(950, round(1200 + (skill - 1300) * 0.45))))
+        live_elo[uname] = float(init_elo)
+        all_players.append(uname)
 
+        bio = rng.choice(_BIOS)
+        created_at = (now_dt - timedelta(days=rng.randint(30, 180), hours=rng.randint(0, 23))).isoformat()
         user_rows.append(
-            (uname, demo_pw_hash, demo_salt, elo, 0, 0, 0, "player", 0, display_name, "", bio, created_at)
+            (uname, demo_pw_hash, demo_salt, init_elo, 0, 0, 0, "player", 0, display_name, "", bio, created_at)
         )
-        players_meta.append((uname, display_name, elo))
 
     conn.executemany(
         """
@@ -194,9 +231,14 @@ def seed_realistic_dataset(
     n_flagged = max(1, int(round(num_games * cheat_ratio)))
     flagged_indices = set(rng.sample(range(num_games), n_flagged))
 
-    # Chọn ~35 tài khoản có hành vi nghi vấn lặp lại + khóa sẵn 12 tài khoản vi phạm nặng
-    suspect_pool = [p[0] for p in players_meta[3:48]]
+    # Nhóm người chơi nghi vấn (chọn từ nhóm trung bình, không đụng Top 5 thật và 3 tài khoản mặc định)
+    suspect_pool = all_players[15:52]
     banned_accounts = suspect_pool[:12]
+
+    # Top players + player1/player2 đánh nhiều trận hơn để bảng xếp hạng có thành tích thắng dày dặn
+    top_active = [p[0] for p in _PRO_SEED_ACCOUNTS] + ["admin", "player1", "player2"]
+    sorted_by_skill = sorted(all_players, key=lambda u: true_skill[u], reverse=True)
+    elite_pool = sorted_by_skill[:28]
 
     game_rows: list[tuple] = []
     win_cnt: dict[str, int] = {}
@@ -206,22 +248,22 @@ def seed_realistic_dataset(
     modes = ["online_match", "online_match", "online_match", "online_room"]
     win_terms = ["Checkmate", "Resign", "Resign", "Timeout", "Opponent Left"]
 
+    # Tạo danh sách mốc thời gian tăng dần để ID lớn nhất = ván mới nhất
+    total_span_sec = 90 * 86400
+    step_sec = total_span_sec / max(1, num_games)
+
     for i in range(num_games):
         is_flagged = i in flagged_indices
-        ts_dt = now_dt - timedelta(
-            days=rng.randint(0, 89),
-            hours=rng.randint(0, 23),
-            minutes=rng.randint(0, 59),
-        )
+        ts_dt = now_dt - timedelta(seconds=(num_games - 1 - i) * step_sec + rng.uniform(0, step_sec * 0.4))
         ts_iso = ts_dt.isoformat()
         date_hdr = ts_dt.strftime("%Y.%m.%d")
 
         if is_flagged:
             cheater = rng.choice(suspect_pool)
-            opp = rng.choice(players_meta[3:])[0]
+            opp = rng.choice(all_players[8:])
             while opp == cheater:
-                opp = rng.choice(players_meta[3:])[0]
-            cheater_is_white = rng.random() < 0.55
+                opp = rng.choice(all_players[8:])
+            cheater_is_white = rng.random() < 0.54
             if cheater_is_white:
                 w_player, b_player, winner = cheater, opp, "white"
                 raw_moves, key_moves = rng.choice(_ENGINE_WHITE_PGNS)
@@ -231,24 +273,24 @@ def seed_realistic_dataset(
                 raw_moves, key_moves = rng.choice(_ENGINE_BLACK_PGNS)
                 res_tag = "0-1"
 
-            top1 = round(rng.uniform(0.74, 0.94), 4)
+            top1 = round(rng.uniform(0.75, 0.94), 4)
             top2 = round(min(0.99, top1 + rng.uniform(0.06, 0.14)), 4)
             top3 = round(min(1.00, top2 + rng.uniform(0.02, 0.06)), 4)
-            acpl = round(rng.uniform(4.4, 16.5), 2)
-            cpl_std = round(rng.uniform(5.0, 14.2), 2)
-            mt_std = round(rng.uniform(0.18, 0.62), 2)
-            robotic = round(rng.uniform(0.78, 0.96), 4)
+            acpl = round(rng.uniform(4.2, 16.2), 2)
+            cpl_std = round(rng.uniform(5.0, 14.0), 2)
+            mt_std = round(rng.uniform(0.18, 0.58), 2)
+            robotic = round(rng.uniform(0.79, 0.96), 4)
             blunder = round(rng.uniform(0.0, 0.03), 4)
-            prob = round(rng.uniform(0.82, 0.98), 4)
+            prob = round(rng.uniform(0.83, 0.98), 4)
             termination = rng.choice(["Checkmate", "Resign", "Resign"])
 
-            base_sec = rng.uniform(1.8, 2.9)
+            base_sec = rng.uniform(1.8, 2.8)
             suspicious_moves = [
                 {
                     "move_no": mno,
                     "san": msan,
-                    "time_sec": round(max(0.8, base_sec + rng.uniform(-0.22, 0.22)), 2),
-                    "cpl": rng.randint(0, 6),
+                    "time_sec": round(max(0.8, base_sec + rng.uniform(-0.20, 0.20)), 2),
+                    "cpl": rng.randint(0, 5),
                     "rank": 1,
                 }
                 for mno, msan in key_moves
@@ -265,48 +307,65 @@ def seed_realistic_dataset(
                 "crisis_blunder_rate": blunder,
                 "suspicious_moves": suspicious_moves,
                 "reasons": [
-                    f"Độ khớp nước đi tối ưu đạt {top1 * 100:.1f}% trong các thế cờ chiến thuật phức tạp",
-                    f"Sai số trung bình chỉ {acpl:.1f} điểm, thấp hơn ngưỡng người chơi cùng hạng Elo",
-                    f"Nhịp thời gian đi quân đều bất thường với độ lệch chuẩn {mt_std:.2f} giây và tỷ lệ máy móc {robotic * 100:.0f}%",
+                    f"Độ khớp nước đi tối ưu đạt {top1 * 100:.1f}% trong các thế cờ phức tạp",
+                    f"Sai số trung bình chỉ {acpl:.1f} điểm, thấp bất thường so với hạng Elo",
+                    f"Nhịp thời gian đi quân đều như máy với độ lệch chuẩn {mt_std:.2f} giây và tỷ lệ đều {robotic * 100:.0f}%",
                     f"Tỷ lệ sai lầm nghiêm trọng ở tình huống khó chỉ {blunder * 100:.1f}%",
                 ],
             }
         else:
-            # Đưa một số trận mẫu vào tài khoản player1, player2, admin để có sẵn lịch sử
-            if i < 24:
-                p_a = rng.choice(["player1", "player2", "admin"])
-                p_b = rng.choice([p[0] for p in players_meta[:30] if p[0] != p_a])
+            r_pick = rng.random()
+            if r_pick < 0.14:
+                p_a = rng.choice(top_active)
+            elif r_pick < 0.34:
+                p_a = rng.choice(elite_pool)
             else:
-                p_a = rng.choice(players_meta[3:])[0]
-                p_b = rng.choice(players_meta[3:])[0]
-                while p_b == p_a:
-                    p_b = rng.choice(players_meta[3:])[0]
+                p_a = rng.choice(all_players)
 
-            w_player, b_player = p_a, p_b
-            roll = rng.random()
-            if roll < 0.46:
-                winner = "white"
-                raw_moves = rng.choice(_HUMAN_WHITE_PGNS)
-                res_tag = "1-0"
-                termination = rng.choice(win_terms)
-            elif roll < 0.89:
-                winner = "black"
-                raw_moves = rng.choice(_HUMAN_BLACK_PGNS)
-                res_tag = "0-1"
-                termination = rng.choice(win_terms)
+            # Ghép cặp ưu tiên gần skill hoặc ngẫu nhiên nhẹ để Elo phân tầng tự nhiên
+            if rng.random() < 0.65:
+                sa = true_skill[p_a]
+                cands = [u for u in all_players if u != p_a and abs(true_skill[u] - sa) <= 280]
+                p_b = rng.choice(cands) if cands else rng.choice([u for u in all_players if u != p_a])
             else:
+                p_b = rng.choice(all_players)
+                while p_b == p_a:
+                    p_b = rng.choice(all_players)
+
+            if rng.random() < 0.5:
+                w_player, b_player = p_a, p_b
+            else:
+                w_player, b_player = p_b, p_a
+
+            # Tính xác suất thắng theo chênh lệch năng lực thật (lợi thế nhẹ cho Trắng +25)
+            sw = true_skill[w_player] + 25.0
+            sb = true_skill[b_player]
+            exp_w = 1.0 / (1.0 + 10.0 ** ((sb - sw) / 360.0))
+            draw_prob = max(0.06, 0.14 - abs(sw - sb) / 3000.0)
+            roll = rng.random()
+            if roll < draw_prob:
                 winner = "draw"
                 raw_moves = rng.choice(_HUMAN_DRAW_PGNS)
                 res_tag = "1/2-1/2"
                 termination = rng.choice(["Draw by agreement", "Stalemate", "Threefold Repetition"])
+            elif roll < draw_prob + (1.0 - draw_prob) * exp_w:
+                winner = "white"
+                raw_moves = rng.choice(_HUMAN_WHITE_PGNS)
+                res_tag = "1-0"
+                termination = rng.choice(win_terms)
+            else:
+                winner = "black"
+                raw_moves = rng.choice(_HUMAN_BLACK_PGNS)
+                res_tag = "0-1"
+                termination = rng.choice(win_terms)
 
-            is_watchlist = (winner != "draw") and (rng.random() < 0.04)
+            is_watchlist = (winner != "draw") and (rng.random() < 0.035)
             if is_watchlist:
                 top1 = round(rng.uniform(0.54, 0.66), 4)
-                acpl = round(rng.uniform(21.0, 34.0), 2)
-                prob = round(rng.uniform(0.42, 0.66), 4)
+                acpl = round(rng.uniform(21.0, 33.0), 2)
+                prob = round(rng.uniform(0.42, 0.65), 4)
                 mt_std = round(rng.uniform(1.1, 2.2), 2)
-                robotic = round(rng.uniform(0.44, 0.62), 4)
+                robotic = round(rng.uniform(0.42, 0.60), 4)
                 blunder = round(rng.uniform(0.05, 0.12), 4)
                 reasons = [
                     "Độ chính xác cao ở trung cuộc nhưng chưa vượt ngưỡng kết luận gian lận",
@@ -314,14 +373,14 @@ def seed_realistic_dataset(
                 ]
             else:
                 top1 = round(rng.uniform(0.22, 0.52), 4)
-                acpl = round(rng.uniform(32.0, 108.0), 2)
+                acpl = round(rng.uniform(30.0, 105.0), 2)
                 prob = round(rng.uniform(0.03, 0.36), 4)
                 mt_std = round(rng.uniform(2.0, 6.5), 2)
-                robotic = round(rng.uniform(0.10, 0.40), 4)
-                blunder = round(rng.uniform(0.12, 0.38), 4)
+                robotic = round(rng.uniform(0.10, 0.38), 4)
+                blunder = round(rng.uniform(0.12, 0.36), 4)
                 reasons = [
                     "Phân bố thời gian đi quân tự nhiên theo độ khó thế cờ",
-                    "Sai số trung bình và tỷ lệ khớp nước tối ưu nằm trong ngưỡng người chơi bình thường",
+                    "Sai số trung bình và độ khớp nước tối ưu nằm trong ngưỡng người chơi bình thường",
                 ]
 
             top2 = round(min(0.92, top1 + rng.uniform(0.10, 0.20)), 4)
@@ -332,13 +391,34 @@ def seed_realistic_dataset(
                 "top2_match_rate": top2,
                 "top3_match_rate": top3,
                 "acpl": acpl,
-                "cpl_std": round(rng.uniform(22.0, 68.0), 2),
+                "cpl_std": round(rng.uniform(22.0, 66.0), 2),
                 "move_time_std": mt_std,
                 "robotic_time_ratio": robotic,
                 "crisis_blunder_rate": blunder,
                 "suspicious_moves": [],
                 "reasons": reasons,
             }
+
+        # Cập nhật Elo thật theo FIDE sau mỗi ván
+        rw = live_elo[w_player]
+        rb = live_elo[b_player]
+        ew = 1.0 / (1.0 + 10.0 ** ((rb - rw) / 400.0))
+        if winner == "white":
+            sw_score, sb_score = 1.0, 0.0
+            win_cnt[w_player] = win_cnt.get(w_player, 0) + 1
+            loss_cnt[b_player] = loss_cnt.get(b_player, 0) + 1
+        elif winner == "black":
+            sw_score, sb_score = 0.0, 1.0
+            win_cnt[b_player] = win_cnt.get(b_player, 0) + 1
+            loss_cnt[w_player] = loss_cnt.get(w_player, 0) + 1
+        else:
+            sw_score, sb_score = 0.5, 0.5
+            draw_cnt[w_player] = draw_cnt.get(w_player, 0) + 1
+            draw_cnt[b_player] = draw_cnt.get(b_player, 0) + 1
+
+        k_factor = 28.0
+        live_elo[w_player] = max(600.0, min(2400.0, rw + k_factor * (sw_score - ew)))
+        live_elo[b_player] = max(600.0, min(2400.0, rb + k_factor * (sb_score - (1.0 - ew))))
 
         pgn_text = (
             f'[Event "Trận đấu trực tuyến"]\n'
@@ -366,16 +446,6 @@ def seed_realistic_dataset(
             )
         )
 
-        if winner == "white":
-            win_cnt[w_player] = win_cnt.get(w_player, 0) + 1
-            loss_cnt[b_player] = loss_cnt.get(b_player, 0) + 1
-        elif winner == "black":
-            win_cnt[b_player] = win_cnt.get(b_player, 0) + 1
-            loss_cnt[w_player] = loss_cnt.get(w_player, 0) + 1
-        else:
-            draw_cnt[w_player] = draw_cnt.get(w_player, 0) + 1
-            draw_cnt[b_player] = draw_cnt.get(b_player, 0) + 1
-
     conn.executemany(
         """
         INSERT INTO games
@@ -387,13 +457,18 @@ def seed_realistic_dataset(
         game_rows,
     )
 
-    all_usernames = set(win_cnt) | set(loss_cnt) | set(draw_cnt)
     stat_updates = [
-        (win_cnt.get(u, 0), loss_cnt.get(u, 0), draw_cnt.get(u, 0), u)
-        for u in all_usernames
+        (
+            int(round(live_elo[u])),
+            win_cnt.get(u, 0),
+            loss_cnt.get(u, 0),
+            draw_cnt.get(u, 0),
+            u,
+        )
+        for u in all_players
     ]
     conn.executemany(
-        "UPDATE users SET wins = ?, losses = ?, draws = ? WHERE username = ?",
+        "UPDATE users SET elo = ?, wins = ?, losses = ?, draws = ? WHERE username = ?",
         stat_updates,
     )
 

@@ -65,6 +65,33 @@ def init_db() -> None:
                 cheat_evidence TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS dwh_overview_cube (
+                cube_id INTEGER PRIMARY KEY CHECK (cube_id = 1),
+                total_users INTEGER NOT NULL DEFAULT 0,
+                banned_users INTEGER NOT NULL DEFAULT 0,
+                total_games INTEGER NOT NULL DEFAULT 0,
+                flagged_games INTEGER NOT NULL DEFAULT 0,
+                white_wins INTEGER NOT NULL DEFAULT 0,
+                black_wins INTEGER NOT NULL DEFAULT 0,
+                draws INTEGER NOT NULL DEFAULT 0,
+                avg_elo REAL NOT NULL DEFAULT 1200.0,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS dwh_elo_buckets (
+                bucket_order INTEGER PRIMARY KEY,
+                label TEXT NOT NULL,
+                user_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS dwh_top_players (
+                rank_pos INTEGER PRIMARY KEY,
+                username TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                elo INTEGER NOT NULL,
+                wins INTEGER NOT NULL,
+                draws INTEGER NOT NULL,
+                losses INTEGER NOT NULL,
+                avatar_b64 TEXT NOT NULL DEFAULT ''
+            );
             CREATE INDEX IF NOT EXISTS idx_users_elo ON users(elo DESC);
             CREATE INDEX IF NOT EXISTS idx_games_flag_prob ON games(is_cheat_flagged DESC, cheat_probability DESC, id DESC);
             CREATE INDEX IF NOT EXISTS idx_games_white ON games(white_player);
@@ -84,7 +111,7 @@ def init_db() -> None:
 
         # Seed 3 tài khoản mặc định: 1 admin và 2 người chơi thường
         seed_accounts = [
-            ("admin", "admin123", 2000, "admin", "Quản trị viên"),
+            ("admin", "admin123", 1700, "admin", "Quản trị viên"),
             ("player1", "123456", 1200, "player", "Người chơi 1"),
             ("player2", "123456", 1200, "player", "Người chơi 2"),
         ]
@@ -104,7 +131,106 @@ def init_db() -> None:
                     (uname, pw_hash, salt, elo, role, disp, now),
                 )
 
-        seed_realistic_dataset(conn, num_players=400, num_games=3000, cheat_ratio=0.05)
+        seed_realistic_dataset(conn, num_players=417, num_games=3427, cheat_ratio=0.05)
+        refresh_dwh_summaries(conn)
+
+
+def refresh_dwh_summaries(conn: sqlite3.Connection | None = None) -> None:
+    """Cập nhật bảng tổng hợp Data Warehouse (Pre-Aggregated OLAP Cube) để UI đọc < 1ms."""
+    own_conn = conn is None
+    c = _get_conn() if own_conn else conn
+    assert c is not None
+    try:
+        u_stats = c.execute(
+            """
+            SELECT COUNT(*) AS total_users,
+                   SUM(CASE WHEN is_banned = 1 THEN 1 ELSE 0 END) AS banned_users,
+                   COALESCE(AVG(elo), 1200) AS avg_elo,
+                   SUM(CASE WHEN elo < 1000 THEN 1 ELSE 0 END) AS b1,
+                   SUM(CASE WHEN elo >= 1000 AND elo < 1400 THEN 1 ELSE 0 END) AS b2,
+                   SUM(CASE WHEN elo >= 1400 AND elo < 1800 THEN 1 ELSE 0 END) AS b3,
+                   SUM(CASE WHEN elo >= 1800 AND elo < 2100 THEN 1 ELSE 0 END) AS b4,
+                   SUM(CASE WHEN elo >= 2100 THEN 1 ELSE 0 END) AS b5
+            FROM users
+            """
+        ).fetchone()
+        g_stats = c.execute(
+            """
+            SELECT COUNT(*) AS total_games,
+                   SUM(CASE WHEN is_cheat_flagged = 1 THEN 1 ELSE 0 END) AS flagged_games,
+                   SUM(CASE WHEN winner = 'white' THEN 1 ELSE 0 END) AS white_wins,
+                   SUM(CASE WHEN winner = 'black' THEN 1 ELSE 0 END) AS black_wins,
+                   SUM(CASE WHEN winner = 'draw' THEN 1 ELSE 0 END) AS draws
+            FROM games
+            """
+        ).fetchone()
+        top_rows = c.execute(
+            """
+            SELECT username, display_name, elo, wins, draws, losses, avatar_b64
+            FROM users
+            WHERE is_banned = 0
+            ORDER BY elo DESC, wins DESC
+            LIMIT 15
+            """
+        ).fetchall()
+
+        now = datetime.now(timezone.utc).isoformat()
+        c.execute(
+            """
+            INSERT OR REPLACE INTO dwh_overview_cube
+                (cube_id, total_users, banned_users, total_games, flagged_games,
+                 white_wins, black_wins, draws, avg_elo, updated_at)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(u_stats["total_users"] or 0),
+                int(u_stats["banned_users"] or 0),
+                int(g_stats["total_games"] or 0),
+                int(g_stats["flagged_games"] or 0),
+                int(g_stats["white_wins"] or 0),
+                int(g_stats["black_wins"] or 0),
+                int(g_stats["draws"] or 0),
+                round(float(u_stats["avg_elo"] or 1200.0), 1),
+                now,
+            ),
+        )
+        buckets = [
+            (1, "Dưới 1000", int(u_stats["b1"] or 0)),
+            (2, "1000 đến 1399", int(u_stats["b2"] or 0)),
+            (3, "1400 đến 1799", int(u_stats["b3"] or 0)),
+            (4, "1800 đến 2099", int(u_stats["b4"] or 0)),
+            (5, "Từ 2100 trở lên", int(u_stats["b5"] or 0)),
+        ]
+        c.executemany(
+            "INSERT OR REPLACE INTO dwh_elo_buckets (bucket_order, label, user_count) VALUES (?, ?, ?)",
+            buckets,
+        )
+        c.execute("DELETE FROM dwh_top_players")
+        c.executemany(
+            """
+            INSERT INTO dwh_top_players
+                (rank_pos, username, display_name, elo, wins, draws, losses, avatar_b64)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    idx + 1,
+                    r["username"],
+                    r["display_name"] or r["username"],
+                    int(r["elo"]),
+                    int(r["wins"]),
+                    int(r["draws"]),
+                    int(r["losses"]),
+                    r["avatar_b64"] or "",
+                )
+                for idx, r in enumerate(top_rows)
+            ],
+        )
+        if own_conn:
+            c.commit()
+    finally:
+        if own_conn:
+            c.close()
 
 
 def _hash_password(password: str, salt: str) -> str:
@@ -129,6 +255,7 @@ def register_user(username: str, password: str, display_name: str = "") -> tuple
                 "INSERT INTO users (username, password_hash, salt, display_name, created_at) VALUES (?, ?, ?, ?, ?)",
                 (uname, pw_hash, salt, disp, now),
             )
+            refresh_dwh_summaries(conn)
         return get_user(uname), ""
     except sqlite3.IntegrityError:
         return None, f"Tài khoản {uname} đã tồn tại."
@@ -256,6 +383,7 @@ def save_game(
         elif b_row:
             col = "wins" if winner == "black" else ("losses" if winner == "white" else "draws")
             conn.execute(f"UPDATE users SET {col} = {col} + 1 WHERE username = ?", (black_player,))
+        refresh_dwh_summaries(conn)
 
     return {"id": game_id, "created_at": now}
 
@@ -312,6 +440,7 @@ def update_game_cheat_scan(
                 """,
                 (1 if is_flagged else 0, cheat_probability, acpl, engine_match_rate, game_id),
             )
+        refresh_dwh_summaries(conn)
 
 
 def _parse_evidence(raw: str) -> dict:
@@ -327,10 +456,26 @@ def _parse_evidence(raw: str) -> dict:
 def get_game_by_id(game_id: int) -> dict | None:
     with closing(_get_conn()) as conn:
         row = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
-    if not row:
-        return None
-    d = dict(row)
-    d["evidence"] = _parse_evidence(d.get("cheat_evidence", ""))
+        if not row:
+            return None
+        d = dict(row)
+        d["evidence"] = _parse_evidence(d.get("cheat_evidence", ""))
+        w_u = conn.execute(
+            "SELECT username, display_name, elo, wins, draws, losses, role, is_banned, avatar_b64, bio FROM users WHERE username = ?",
+            (d["white_player"],),
+        ).fetchone()
+        b_u = conn.execute(
+            "SELECT username, display_name, elo, wins, draws, losses, role, is_banned, avatar_b64, bio FROM users WHERE username = ?",
+            (d["black_player"],),
+        ).fetchone()
+    d["white_profile"] = dict(w_u) if w_u else {
+        "username": d["white_player"], "display_name": d["white_player"], "elo": 1200,
+        "wins": 0, "draws": 0, "losses": 0, "role": "player", "is_banned": 0, "avatar_b64": "", "bio": ""
+    }
+    d["black_profile"] = dict(b_u) if b_u else {
+        "username": d["black_player"], "display_name": d["black_player"], "elo": 1200,
+        "wins": 0, "draws": 0, "losses": 0, "role": "player", "is_banned": 0, "avatar_b64": "", "bio": ""
+    }
     return d
 
 
@@ -339,6 +484,7 @@ def get_flagged_games_paginated(
     page_size: int = 50,
     filter_mode: str = "all",
     search: str = "",
+    sort_by: str = "newest",
 ) -> dict:
     page = max(1, int(page))
     page_size = min(100, max(10, int(page_size)))
@@ -361,18 +507,29 @@ def get_flagged_games_paginated(
             like = f"%{q}%"
             params.extend([like, like])
 
+    order_map = {
+        "newest": "id DESC",
+        "id_asc": "id ASC",
+        "risk": "is_cheat_flagged DESC, cheat_probability DESC, id DESC",
+    }
+    order_sql = order_map.get(sort_by, "id DESC")
+
     where_sql = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
     offset = (page - 1) * page_size
 
     with closing(_get_conn()) as conn:
-        total = conn.execute(f"SELECT COUNT(*) FROM games {where_sql}", params).fetchone()[0]
+        if not where_parts:
+            c_row = conn.execute("SELECT total_games FROM dwh_overview_cube WHERE cube_id = 1").fetchone()
+            total = int(c_row["total_games"]) if c_row else conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]
+        else:
+            total = conn.execute(f"SELECT COUNT(*) FROM games {where_sql}", params).fetchone()[0]
         rows = conn.execute(
             f"""
             SELECT id, white_player, black_player, winner, termination, mode,
                    is_cheat_flagged, cheat_probability, acpl, engine_match_rate, created_at
             FROM games
             {where_sql}
-            ORDER BY is_cheat_flagged DESC, cheat_probability DESC, id DESC
+            ORDER BY {order_sql}
             LIMIT ? OFFSET ?
             """,
             [*params, page_size, offset],
@@ -446,86 +603,56 @@ def get_players_paginated(
     }
 
 
-def get_general_stats() -> dict:
+def get_admin_overview() -> dict:
+    """Đọc trực tiếp từ bảng tổng hợp Data Warehouse (dwh_overview_cube) tốc độ < 1ms."""
     with closing(_get_conn()) as conn:
-        ov = get_admin_overview()
-        elo_rows = conn.execute(
-            """
-            SELECT
-                SUM(CASE WHEN elo < 1000 THEN 1 ELSE 0 END) AS b1,
-                SUM(CASE WHEN elo >= 1000 AND elo < 1400 THEN 1 ELSE 0 END) AS b2,
-                SUM(CASE WHEN elo >= 1400 AND elo < 1800 THEN 1 ELSE 0 END) AS b3,
-                SUM(CASE WHEN elo >= 1800 AND elo < 2100 THEN 1 ELSE 0 END) AS b4,
-                SUM(CASE WHEN elo >= 2100 THEN 1 ELSE 0 END) AS b5
-            FROM users
-            """
-        ).fetchone()
-        res_rows = conn.execute(
-            """
-            SELECT winner, COUNT(*) AS cnt
-            FROM games
-            GROUP BY winner
-            """
-        ).fetchall()
-        term_rows = conn.execute(
-            """
-            SELECT termination, COUNT(*) AS cnt
-            FROM games
-            GROUP BY termination
-            ORDER BY cnt DESC
-            LIMIT 8
-            """
+        row = conn.execute("SELECT * FROM dwh_overview_cube WHERE cube_id = 1").fetchone()
+    if row:
+        return {
+            "total_users": int(row["total_users"]),
+            "banned_users": int(row["banned_users"]),
+            "total_games": int(row["total_games"]),
+            "flagged_games": int(row["flagged_games"]),
+            "avg_elo": round(float(row["avg_elo"]), 1),
+        }
+    refresh_dwh_summaries()
+    return get_admin_overview()
+
+
+def get_general_stats() -> dict:
+    """Đọc toàn bộ thống kê từ bảng tổng hợp Data Warehouse thay vì quét bảng OLTP phẳng."""
+    with closing(_get_conn()) as conn:
+        cube = conn.execute("SELECT * FROM dwh_overview_cube WHERE cube_id = 1").fetchone()
+        if not cube:
+            refresh_dwh_summaries(conn)
+            cube = conn.execute("SELECT * FROM dwh_overview_cube WHERE cube_id = 1").fetchone()
+        b_rows = conn.execute(
+            "SELECT label, user_count FROM dwh_elo_buckets ORDER BY bucket_order ASC"
         ).fetchall()
         top_rows = conn.execute(
             """
             SELECT username, display_name, elo, wins, draws, losses, avatar_b64
-            FROM users
-            WHERE is_banned = 0
-            ORDER BY elo DESC, wins DESC
-            LIMIT 15
+            FROM dwh_top_players
+            ORDER BY rank_pos ASC
             """
         ).fetchall()
 
-    elo_dist = [
-        {"label": "Dưới 1000", "count": int(elo_rows["b1"] or 0)},
-        {"label": "1000 đến 1399", "count": int(elo_rows["b2"] or 0)},
-        {"label": "1400 đến 1799", "count": int(elo_rows["b3"] or 0)},
-        {"label": "1800 đến 2099", "count": int(elo_rows["b4"] or 0)},
-        {"label": "Từ 2100 trở lên", "count": int(elo_rows["b5"] or 0)},
-    ]
-    res_map = {"white": 0, "black": 0, "draw": 0}
-    for r in res_rows:
-        if r["winner"] in res_map:
-            res_map[r["winner"]] = int(r["cnt"])
-
-    top_players = []
-    for r in top_rows:
-        d = dict(r)
-        d["display_name"] = d.get("display_name") or d["username"]
-        top_players.append(d)
-
+    ov = {
+        "total_users": int(cube["total_users"]),
+        "banned_users": int(cube["banned_users"]),
+        "total_games": int(cube["total_games"]),
+        "flagged_games": int(cube["flagged_games"]),
+        "avg_elo": round(float(cube["avg_elo"]), 1),
+    }
     return {
         "overview": ov,
-        "elo_distribution": elo_dist,
-        "result_breakdown": res_map,
-        "termination_breakdown": [{"termination": r["termination"], "count": int(r["cnt"])} for r in term_rows],
-        "top_players": top_players,
-    }
-
-
-def get_admin_overview() -> dict:
-    with closing(_get_conn()) as conn:
-        total_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        banned_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_banned = 1").fetchone()[0]
-        total_games = conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]
-        flagged_games = conn.execute("SELECT COUNT(*) FROM games WHERE is_cheat_flagged = 1").fetchone()[0]
-        avg_elo = conn.execute("SELECT COALESCE(AVG(elo), 1200) FROM users").fetchone()[0]
-    return {
-        "total_users": total_users,
-        "banned_users": banned_users,
-        "total_games": total_games,
-        "flagged_games": flagged_games,
-        "avg_elo": round(float(avg_elo), 1),
+        "elo_distribution": [{"label": r["label"], "count": int(r["user_count"])} for r in b_rows],
+        "result_breakdown": {
+            "white": int(cube["white_wins"]),
+            "black": int(cube["black_wins"]),
+            "draw": int(cube["draws"]),
+        },
+        "top_players": [dict(r) for r in top_rows],
     }
 
 
@@ -535,6 +662,8 @@ def set_user_banned(username: str, banned: bool) -> bool:
             "UPDATE users SET is_banned = ? WHERE username = ? AND role != 'admin'",
             (1 if banned else 0, username.strip()),
         )
+        if cur.rowcount > 0:
+            refresh_dwh_summaries(conn)
     return cur.rowcount > 0
 
 
